@@ -63,6 +63,13 @@ let backendSlotLimits = null;
 const step2PreviewCache = new Map();
 const printDocCache = new Map();
 
+function clearLockedStep2Mappings() {
+  if (!Array.isArray(huntClues)) return;
+  huntClues.forEach(c => {
+    if (c && 'lockedRef' in c) delete c.lockedRef;
+  });
+}
+
 function invalidateAllContentCaches() {
   step2PreviewCache.clear();
   printDocCache.clear();
@@ -289,6 +296,7 @@ function mergeBackendCluesPreservingFocused(backendClues, focusedIndex = -1) {
     huntClues[i].maxCap = srv.maxCap;
     huntClues[i].isStatic = srv.isStatic;
     huntClues[i].noConsecutiveRepeats = !!srv.noConsecutiveRepeats;
+    huntClues[i].lockedRef = typeof srv.lockedRef === 'string' ? srv.lockedRef : '';
     huntClues[i].placeholder = srv.placeholder;
   });
 }
@@ -652,6 +660,7 @@ function clearAllSpots() {
     item.placeholder = `Location #${i + 1}`;
     item.selectedForHunt = false;
   });
+  clearLockedStep2Mappings();
   invalidateAllContentCaches();
   recomputeLocalStep1Capacities(-1);
   syncHidingSpots();
@@ -866,6 +875,7 @@ function renderSpotsList() {
 function clearSpotLocation(index) {
   if (!huntClues[index]) return;
   huntClues[index].location = '';
+  clearLockedStep2Mappings();
   invalidateAllContentCaches();
   recomputeLocalStep1Capacities(-1);
   syncHidingSpots();
@@ -901,6 +911,7 @@ function updateSpot(index, value) {
   }
 
   item.location = value;
+  clearLockedStep2Mappings();
   invalidateAllContentCaches();
   recomputeLocalStep1Capacities(index);
   updateSpotsListDOMInPlace(index);
@@ -927,6 +938,7 @@ function moveSpot(index, delta) {
   if (target < 0 || target >= huntClues.length || (huntClues[target] && huntClues[target].disabled)) return;
   const item = huntClues.splice(index, 1)[0];
   huntClues.splice(target, 0, item);
+  clearLockedStep2Mappings();
   invalidateAllContentCaches();
   recomputeLocalStep1Capacities(-1);
   syncHidingSpots();
@@ -966,6 +978,7 @@ function handleDrop(e, targetIndex) {
   const item = huntClues.splice(draggedIndex, 1)[0];
   huntClues.splice(targetIndex, 0, item);
   draggedIndex = null;
+  clearLockedStep2Mappings();
   invalidateAllContentCaches();
   recomputeLocalStep1Capacities(-1);
   syncHidingSpots();
@@ -997,6 +1010,8 @@ function navigateToStep(stepNum) {
   if (panel) panel.style.display = '';
 
   if (stepNum === 1) {
+    clearLockedStep2Mappings();
+    recomputeLocalStep1Capacities(-1);
     renderSpotsList();
   }
   if (stepNum === 2) {
@@ -1049,6 +1064,7 @@ async function fetchStep2Chunk(targetTheme, targetMode, targetClueNum) {
     body: JSON.stringify({
       clues: huntClues,
       inStep2Or3: true,
+      lockStep2Mapping: true,
       includeBatchPreview: true,
       batchStart: chunkStart,
       batchLimit: STEP2_CHUNK_SIZE,
@@ -1328,7 +1344,6 @@ function handleLiveSpotInput(val) {
     }
   }
   invalidateAllContentCaches();
-  recomputeLocalStep1Capacities(-1);
   syncHidingSpots();
   updatePreviewLimitNotice(val, maxLen, wasTruncated, blockedDuplicate);
 
@@ -1548,6 +1563,7 @@ async function warmupPrintDocument(targetMode = 'game') {
         body: JSON.stringify({
           clues: huntClues,
           inStep2Or3: true,
+          lockStep2Mapping: true,
           themeId: currentTheme,
           layout: currentLayout,
           paperSize: currentPaper,
@@ -1774,6 +1790,7 @@ async function initializeHuntApp() {
         }
         return { ...item };
       });
+      clearLockedStep2Mappings();
       recomputeLocalStep1Capacities(-1);
     } else {
       huntClues = defaultClues;
