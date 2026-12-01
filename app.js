@@ -14,6 +14,40 @@ const PrintState = {
   paperSize: 'a4'     // 'a4' or 'letter'
 };
 
+const V2_LOCAL_STORAGE_KEY = 'easter_hunt_v2_state';
+let isRestoringSavedState = false;
+
+function saveLocalHuntState() {
+  if (isRestoringSavedState || !Array.isArray(huntClues) || huntClues.length === 0) return;
+  try {
+    const payload = {
+      v: 2,
+      selectedTheme: AppState.selectedTheme || 1,
+      layout: PrintState.layout || 'portrait',
+      paperSize: PrintState.paperSize || 'a4',
+      clues: huntClues.map(c => ({
+        location: typeof c.location === 'string' ? c.location : '',
+        placeholder: typeof c.placeholder === 'string' ? c.placeholder : '',
+        disabled: !!c.disabled,
+        staticChecked: c.staticChecked !== false,
+        selectedForHunt: !!c.selectedForHunt
+      }))
+    };
+    localStorage.setItem(V2_LOCAL_STORAGE_KEY, JSON.stringify(payload));
+  } catch {}
+}
+
+function loadLocalHuntState() {
+  try {
+    const raw = localStorage.getItem(V2_LOCAL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 let currentActiveStep = 1;
 let currentPreviewClue = 1;
 let cluePreviewMode = 'game'; // 'game' or 'answer'
@@ -124,6 +158,7 @@ function selectTheme(themeId) {
     renderCurrentCluePreview();
   }
   invalidatePrintWarmup();
+  saveLocalHuntState();
 }
 
 let mappingToastTimer = null;
@@ -185,6 +220,27 @@ function getLetterCount(str) {
   return str.replace(/[^a-zA-Z]/g, '').length;
 }
 
+function hasConsecutiveDuplicateLetters(str) {
+  const cleaned = (str || '').toUpperCase().replace(/[^A-Z]/g, '');
+  return /([A-Z])\1/.test(cleaned);
+}
+
+function stripConsecutiveDuplicateLetters(str) {
+  if (!str) return '';
+  let result = '';
+  let prevLetter = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (/[a-zA-Z]/.test(ch)) {
+      const up = ch.toUpperCase();
+      if (up === prevLetter) continue;
+      prevLetter = up;
+    }
+    result += ch;
+  }
+  return result;
+}
+
 function limitToMaxLetters(str, maxLetters) {
   if (!str) return '';
   let count = 0;
@@ -232,23 +288,123 @@ function mergeBackendCluesPreservingFocused(backendClues, focusedIndex = -1) {
     huntClues[i].maxLen = srv.maxLen;
     huntClues[i].maxCap = srv.maxCap;
     huntClues[i].isStatic = srv.isStatic;
+    huntClues[i].noConsecutiveRepeats = !!srv.noConsecutiveRepeats;
     huntClues[i].placeholder = srv.placeholder;
   });
 }
 
-function isFeasibleCapacityList(wordsLens, poolLens) {
-  const wSorted = [...wordsLens].sort((a, b) => b - a);
-  const pSorted = [...poolLens].sort((a, b) => b - a);
-  if (wSorted.length > pSorted.length) return false;
-  for (let i = 0; i < wSorted.length; i++) {
-    if (pSorted[i] < wSorted[i]) return false;
+function isFeasibleAvoidingNoRepeat(words, pool, skipPoolIdx = -1) {
+  const effectivePool = (skipPoolIdx >= 0 && skipPoolIdx < pool.length) ? pool.length - 1 : pool.length;
+  if (words.length > effectivePool) return false;
+  if (words.length === 0) return true;
+
+  const regularSlots = [];
+  const noRepeatSlots = [];
+  for (let i = 0; i < pool.length; i++) {
+    if (i === skipPoolIdx) continue;
+    if (pool[i].noRepeat) noRepeatSlots.push(pool[i]);
+    else regularSlots.push(pool[i]);
+  }
+  regularSlots.sort((a, b) => b.maxLen - a.maxLen);
+  noRepeatSlots.sort((a, b) => b.maxLen - a.maxLen);
+
+  const maxRestrictedCap = noRepeatSlots.length > 0 ? noRepeatSlots[0].maxLen : 0;
+  const longWords = [];
+  const cleanShortWords = [];
+  const doubleShortWords = [];
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w.len > maxRestrictedCap) longWords.push(w);
+    else if (w.hasDouble) doubleShortWords.push(w);
+    else cleanShortWords.push(w);
+  }
+
+  longWords.sort((a, b) => b.len - a.len);
+  if (longWords.length > regularSlots.length) return false;
+  for (let i = 0; i < longWords.length; i++) {
+    if (regularSlots[i].maxLen < longWords[i].len) return false;
+  }
+
+  const remRegular = regularSlots.slice(longWords.length);
+  cleanShortWords.sort((a, b) => b.len - a.len);
+
+  let cIdx = 0;
+  for (let i = 0; i < noRepeatSlots.length; i++) {
+    const cap = noRepeatSlots[i].maxLen;
+    if (cIdx < cleanShortWords.length && cleanShortWords[cIdx].len <= cap) {
+      cIdx++;
+    }
+  }
+
+  const remainingWords = cleanShortWords.slice(cIdx).concat(doubleShortWords).sort((a, b) => b.len - a.len);
+  if (remainingWords.length > remRegular.length) return false;
+  for (let i = 0; i < remainingWords.length; i++) {
+    if (remRegular[i].maxLen < remainingWords[i].len) return false;
   }
   return true;
+}
+
+function buildLocalDynamicPool() {
+  const rawPool = Array.isArray(backendSlotLimits && backendSlotLimits.dynamicPool)
+    ? backendSlotLimits.dynamicPool
+    : [];
+  const remNoRepeat = Array.isArray(backendSlotLimits && backendSlotLimits.noRepeatCaps)
+    ? [...backendSlotLimits.noRepeatCaps]
+    : [];
+  return rawPool.map((cap, idx) => {
+    const nrIdx = remNoRepeat.indexOf(cap);
+    const noRepeat = nrIdx !== -1;
+    if (noRepeat) remNoRepeat.splice(nrIdx, 1);
+    return { id: idx, maxLen: cap, noRepeat };
+  });
 }
 
 function findMatchingStaticRule(availStatic, upperLoc) {
   if (!upperLoc || !Array.isArray(availStatic)) return -1;
   return availStatic.findIndex(rule => Array.isArray(rule.keys) && rule.keys.includes(upperLoc));
+}
+
+function getLocalMaxCapForSpot(slotIndex, testValue) {
+  if (typeof slotIndex !== 'number' || !huntClues[slotIndex] || huntClues[slotIndex].disabled) {
+    return 15;
+  }
+  if (!backendSlotLimits) return getCachedMaxCapForSpot(slotIndex);
+
+  const locToCheck = typeof testValue === 'string' ? testValue : (huntClues[slotIndex].location || '');
+  const cleanLoc = locToCheck.trim().toUpperCase();
+  const staticRule = (backendSlotLimits.staticRules || []).find(r => r.keys && r.keys.includes(cleanLoc));
+  if (staticRule) return staticRule.maxLen;
+
+  const candHasDouble = hasConsecutiveDuplicateLetters(locToCheck);
+  const activeClues = huntClues.filter(c => !c.disabled);
+  const otherWords = [];
+  activeClues.forEach(other => {
+    if (huntClues.indexOf(other) === slotIndex) return;
+    const loc = (other.location || '').trim();
+    if (!loc) return;
+    const up = loc.toUpperCase();
+    if ((backendSlotLimits.staticRules || []).some(r => r.keys && r.keys.includes(up))) return;
+    const ll = getLetterCount(loc);
+    if (ll > 0) {
+      otherWords.push({ len: ll, hasDouble: hasConsecutiveDuplicateLetters(loc) });
+    }
+  });
+
+  const sortedPool = buildLocalDynamicPool().sort((a, b) => b.maxLen - a.maxLen || (a.noRepeat ? 1 : 0) - (b.noRepeat ? 1 : 0));
+  for (let i = 0; i < sortedPool.length; i++) {
+    const cand = sortedPool[i];
+    if (cand.noRepeat && candHasDouble) continue;
+    if (isFeasibleAvoidingNoRepeat(otherWords, sortedPool, i)) {
+      return cand.maxLen;
+    }
+  }
+  for (let i = 0; i < sortedPool.length; i++) {
+    if (isFeasibleAvoidingNoRepeat(otherWords, sortedPool, i)) {
+      return sortedPool[i].maxLen;
+    }
+  }
+  return 15;
 }
 
 /**
@@ -261,7 +417,7 @@ function recomputeLocalStep1Capacities(focusedIndex = -1) {
   const activeClues = huntClues.filter(c => !c.disabled);
   if (!activeClues.length) return;
 
-  const availDynamic = [...(backendSlotLimits.dynamicPool || [])].sort((a, b) => a - b);
+  const availDynamic = buildLocalDynamicPool().sort((a, b) => a.maxLen - b.maxLen || (a.noRepeat ? 1 : 0) - (b.noRepeat ? 1 : 0));
   const availStatic = (backendSlotLimits.staticRules || []).map(r => ({
     keys: r.keys || [],
     maxLen: r.maxLen || 15
@@ -274,7 +430,7 @@ function recomputeLocalStep1Capacities(focusedIndex = -1) {
     if (!cleanLoc) return;
     const sIdx = findMatchingStaticRule(availStatic, cleanLoc);
     if (sIdx !== -1) {
-      assigned.set(c, { maxLen: availStatic[sIdx].maxLen, isStatic: true });
+      assigned.set(c, { maxLen: availStatic[sIdx].maxLen, isStatic: true, noRepeat: false });
       c.isStatic = true;
       availStatic.splice(sIdx, 1);
     } else {
@@ -282,22 +438,64 @@ function recomputeLocalStep1Capacities(focusedIndex = -1) {
     }
   });
 
-  // Pass 2: assign remaining dynamic slots shortest -> longest
+  // Pass 2: assign remaining dynamic slots shortest -> longest, keeping Clue 21 free of double letters
   const wordsInfo = [];
   activeClues.forEach(c => {
     if (assigned.has(c)) return;
     const wlen = getLetterCount(c.location);
     if (wlen > 0) {
-      wordsInfo.push({ clue: c, len: wlen, origIndex: huntClues.indexOf(c) });
+      wordsInfo.push({
+        clue: c,
+        len: wlen,
+        hasDouble: hasConsecutiveDuplicateLetters(c.location),
+        origIndex: huntClues.indexOf(c)
+      });
     }
   });
-  wordsInfo.sort((a, b) => a.len - b.len || a.origIndex - b.origIndex);
+  wordsInfo.sort((a, b) => a.len - b.len || (b.hasDouble ? 1 : 0) - (a.hasDouble ? 1 : 0) || a.origIndex - b.origIndex);
 
-  wordsInfo.forEach(item => {
+  wordsInfo.forEach((item, wIdx) => {
     if (!availDynamic.length) return;
-    let chosenIdx = availDynamic.findIndex(cap => cap >= item.len);
-    if (chosenIdx === -1) chosenIdx = availDynamic.length - 1;
-    assigned.set(item.clue, { maxLen: availDynamic[chosenIdx], isStatic: false });
+    const restWords = wordsInfo.slice(wIdx + 1);
+    let chosenIdx = -1;
+    for (let i = 0; i < availDynamic.length; i++) {
+      const p = availDynamic[i];
+      if (p.maxLen < item.len) continue;
+      if (item.hasDouble && p.noRepeat) continue;
+      if (isFeasibleAvoidingNoRepeat(restWords, availDynamic, i)) {
+        chosenIdx = i;
+        break;
+      }
+    }
+    if (chosenIdx === -1) {
+      for (let i = 0; i < availDynamic.length; i++) {
+        if (availDynamic[i].maxLen >= item.len && !(item.hasDouble && availDynamic[i].noRepeat)) {
+          chosenIdx = i;
+          break;
+        }
+      }
+    }
+    if (chosenIdx === -1) {
+      for (let i = 0; i < availDynamic.length; i++) {
+        if (availDynamic[i].maxLen >= item.len) {
+          chosenIdx = i;
+          break;
+        }
+      }
+    }
+    if (chosenIdx === -1) {
+      if (item.hasDouble) {
+        for (let i = availDynamic.length - 1; i >= 0; i--) {
+          if (!availDynamic[i].noRepeat) {
+            chosenIdx = i;
+            break;
+          }
+        }
+      }
+      if (chosenIdx === -1) chosenIdx = availDynamic.length - 1;
+    }
+    const chosen = availDynamic[chosenIdx];
+    assigned.set(item.clue, { maxLen: chosen.maxLen, isStatic: false, noRepeat: !!chosen.noRepeat });
     availDynamic.splice(chosenIdx, 1);
   });
 
@@ -305,10 +503,11 @@ function recomputeLocalStep1Capacities(focusedIndex = -1) {
   activeClues.forEach(c => {
     if (assigned.has(c)) return;
     if (availDynamic.length > 0) {
-      assigned.set(c, { maxLen: availDynamic.shift(), isStatic: false });
+      const p = availDynamic.shift();
+      assigned.set(c, { maxLen: p.maxLen, isStatic: false, noRepeat: !!p.noRepeat });
     } else if (availStatic.length > 0) {
       const sp = availStatic.shift();
-      assigned.set(c, { maxLen: sp.maxLen, isStatic: true });
+      assigned.set(c, { maxLen: sp.maxLen, isStatic: true, noRepeat: false });
     }
   });
 
@@ -317,46 +516,15 @@ function recomputeLocalStep1Capacities(focusedIndex = -1) {
     if (info) {
       c.maxLen = info.maxLen;
       c.isStatic = !!info.isStatic;
+      if (currentActiveStep < 2) {
+        c.noConsecutiveRepeats = !!info.noRepeat;
+      }
     }
   });
 
   // Compute remaining maxCap for each slot matching backend getMaxAvailableCapacityForSpot
-  const sortedPool = [...(backendSlotLimits.dynamicPool || [])].sort((a, b) => b - a);
   huntClues.forEach((c, slotIndex) => {
-    if (c.disabled) {
-      c.maxCap = c.maxLen || 15;
-      return;
-    }
-    const cleanLoc = (c.location || '').trim().toUpperCase();
-    const staticRule = (backendSlotLimits.staticRules || []).find(r => r.keys && r.keys.includes(cleanLoc));
-    if (staticRule) {
-      c.maxCap = staticRule.maxLen;
-      return;
-    }
-
-    const otherWords = [];
-    activeClues.forEach(other => {
-      if (huntClues.indexOf(other) === slotIndex) return;
-      const loc = (other.location || '').trim();
-      if (!loc) return;
-      const up = loc.toUpperCase();
-      if ((backendSlotLimits.staticRules || []).some(r => r.keys && r.keys.includes(up))) return;
-      const ll = getLetterCount(loc);
-      if (ll > 0) otherWords.push(ll);
-    });
-
-    let computedMaxCap = 15;
-    for (let i = 0; i < sortedPool.length; i++) {
-      const candLen = sortedPool[i];
-      const poolAfter = [...(backendSlotLimits.dynamicPool || [])];
-      const remIdx = poolAfter.indexOf(candLen);
-      if (remIdx !== -1) poolAfter.splice(remIdx, 1);
-      if (isFeasibleCapacityList(otherWords, poolAfter)) {
-        computedMaxCap = candLen;
-        break;
-      }
-    }
-    c.maxCap = computedMaxCap;
+    c.maxCap = getLocalMaxCapForSpot(slotIndex);
     if (slotIndex !== focusedIndex && !c.isStatic && getLetterCount(c.location) > c.maxCap) {
       c.location = limitToMaxLetters(c.location, c.maxCap);
     }
@@ -455,6 +623,7 @@ function syncHidingSpots() {
   if (plural) plural.textContent = count === 1 ? '' : 's';
   updateStep3SheetCounts();
   invalidatePrintWarmup();
+  saveLocalHuntState();
 }
 
 async function resetDefaultSpots() {
@@ -505,11 +674,19 @@ function getMaxLocationLength(clueNum) {
 
 const limitNoticeTimers = new Map();
 
-function showLimitNoticeTemporarily(badge, input, maxLen, duration = 1800) {
+function showLimitNoticeTemporarily(badge, input, maxLenOrMsg, duration = 1800, shake = false) {
   if (!badge) return;
-  badge.textContent = `Max ${maxLen} letters reached`;
+  badge.textContent = (typeof maxLenOrMsg === 'string')
+    ? maxLenOrMsg
+    : `Max ${maxLenOrMsg} letters reached`;
   badge.classList.add('visible');
   if (input) input.classList.add('input-at-max');
+  if (shake) {
+    badge.classList.remove('limit-shake');
+    void badge.offsetWidth;
+    badge.classList.add('limit-shake');
+    setTimeout(() => badge.classList.remove('limit-shake'), 280);
+  }
 
   if (limitNoticeTimers.has(badge)) {
     clearTimeout(limitNoticeTimers.get(badge));
@@ -567,7 +744,8 @@ function handleLocationKeydown(e, maxLen, arg3, arg4) {
   const currentVal = e.target.value || '';
   const selStart = e.target.selectionStart || 0;
   const selEnd = e.target.selectionEnd || 0;
-  const maxCap = isStep2 ? maxLen : ((typeof slotIndex === 'number') ? getCachedMaxCapForSpot(slotIndex) : maxLen);
+  const nextVal = currentVal.substring(0, selStart) + e.key + currentVal.substring(selEnd);
+  const maxCap = isStep2 ? maxLen : ((typeof slotIndex === 'number') ? getLocalMaxCapForSpot(slotIndex, nextVal) : maxLen);
 
   const selectedText = currentVal.substring(selStart, selEnd);
   const selectedLetters = getLetterCount(selectedText);
@@ -577,17 +755,25 @@ function handleLocationKeydown(e, maxLen, arg3, arg4) {
   if (lettersAfterKey > maxCap) {
     e.preventDefault();
     if (badgeEl) {
-      showLimitNoticeTemporarily(badgeEl, e.target, maxCap, 1800);
-      badgeEl.classList.remove('limit-shake');
-      void badgeEl.offsetWidth;
-      badgeEl.classList.add('limit-shake');
-      setTimeout(() => badgeEl.classList.remove('limit-shake'), 280);
+      showLimitNoticeTemporarily(badgeEl, e.target, maxCap, 1800, true);
     }
     if (!isStep2) {
       if (maxCap < 15) {
         showMappingToast(`All longer clue slots are in use. Maximum length available is ${maxCap} letters.`);
       } else {
         showMappingToast("Maximum clue length is 15 letters.");
+      }
+    }
+    return;
+  }
+
+  if (isStep2) {
+    const activeClues = getActiveHuntClues();
+    const activeItem = activeClues[currentPreviewClue - 1] || huntClues[currentPreviewClue - 1];
+    if (activeItem && activeItem.noConsecutiveRepeats && hasConsecutiveDuplicateLetters(nextVal)) {
+      e.preventDefault();
+      if (badgeEl) {
+        showLimitNoticeTemporarily(badgeEl, e.target, 'Double letters not allowed', 1800, true);
       }
     }
   }
@@ -703,7 +889,7 @@ function updateSpot(index, value) {
 
   value = (value || '').replace(/[0-9]/g, '');
 
-  const maxCap = getCachedMaxCapForSpot(index);
+  const maxCap = getLocalMaxCapForSpot(index, value);
   const input = document.getElementById(`spot-input-${index}`);
 
   let wasTruncated = false;
@@ -892,6 +1078,7 @@ async function proceedToStep2() {
   huntClues.forEach(c => {
     c.selectedForHunt = validClues.includes(c);
   });
+  saveLocalHuntState();
 
   if (currentPreviewClue > validClues.length) {
     currentPreviewClue = 1;
@@ -930,6 +1117,7 @@ function proceedToStep3() {
   huntClues.forEach(c => {
     c.selectedForHunt = validClues.includes(c);
   });
+  saveLocalHuntState();
 
   const activeClues = getActiveHuntClues();
   const emptyIdx = activeClues.findIndex(c => !c.isStatic && !(c.location || '').trim());
@@ -1115,6 +1303,13 @@ function handleLiveSpotInput(val) {
   if (item && item.isStatic) return;
 
   const maxLen = item ? (item.maxLen || 15) : 15;
+  let blockedDuplicate = false;
+  if (item && item.noConsecutiveRepeats && hasConsecutiveDuplicateLetters(val)) {
+    val = stripConsecutiveDuplicateLetters(val);
+    const input = document.getElementById('preview-clue-input');
+    if (input) input.value = val;
+    blockedDuplicate = true;
+  }
   let wasTruncated = false;
   const letters = getLetterCount(val);
   if (letters > maxLen) {
@@ -1135,7 +1330,7 @@ function handleLiveSpotInput(val) {
   invalidateAllContentCaches();
   recomputeLocalStep1Capacities(-1);
   syncHidingSpots();
-  updatePreviewLimitNotice(val, maxLen, wasTruncated);
+  updatePreviewLimitNotice(val, maxLen, wasTruncated, blockedDuplicate);
 
   const charBadge = document.getElementById('preview-clue-char-count');
   if (charBadge) {
@@ -1146,12 +1341,14 @@ function handleLiveSpotInput(val) {
   scheduleLivePreviewRender(550);
 }
 
-function updatePreviewLimitNotice(val, maxLen, wasTruncated = false) {
+function updatePreviewLimitNotice(val, maxLen, wasTruncated = false, blockedDuplicate = false) {
   const badge = document.getElementById('preview-clue-limit-badge');
   const input = document.getElementById('preview-clue-input');
   if (!badge) return;
   if (wasTruncated) {
     showLimitNoticeTemporarily(badge, input, maxLen, 1800);
+  } else if (blockedDuplicate) {
+    showLimitNoticeTemporarily(badge, input, 'Double letters not allowed', 1800, true);
   } else if (val && getLetterCount(val) < maxLen) {
     hideLimitNotice(badge, input);
   }
@@ -1178,6 +1375,11 @@ async function renderCurrentCluePreview() {
     : null;
 
   if (cached) {
+    const activeClues = getActiveHuntClues();
+    const activeItem = activeClues[targetClueNum - 1];
+    if (activeItem && typeof cached.noConsecutiveRepeats === 'boolean') {
+      activeItem.noConsecutiveRepeats = cached.noConsecutiveRepeats;
+    }
     if (borderContainer) {
       borderContainer.innerHTML = cached.borderHtml || '';
     }
@@ -1198,6 +1400,11 @@ async function renderCurrentCluePreview() {
       : null) || data.preview;
 
     if (rendered) {
+      const activeClues = getActiveHuntClues();
+      const activeItem = activeClues[targetClueNum - 1];
+      if (activeItem && typeof rendered.noConsecutiveRepeats === 'boolean') {
+        activeItem.noConsecutiveRepeats = rendered.noConsecutiveRepeats;
+      }
       if (borderContainer) {
         borderContainer.innerHTML = rendered.borderHtml || '';
       }
@@ -1220,6 +1427,7 @@ function selectPaperSize(size) {
   if (btnA4) btnA4.classList.toggle('active', size === 'a4');
   if (btnLetter) btnLetter.classList.toggle('active', size === 'letter');
   updatePrintPageStyle();
+  saveLocalHuntState();
 }
 
 function selectPrintLayout(layout) {
@@ -1234,6 +1442,7 @@ function selectPrintLayout(layout) {
   if (portInd) portInd.textContent = (layout === 'portrait') ? '✓ Selected' : 'Select';
   if (landInd) landInd.textContent = (layout === 'landscape') ? '✓ Selected' : 'Select';
   updatePrintPageStyle();
+  saveLocalHuntState();
 }
 
 function updatePrintPageStyle() {
@@ -1523,17 +1732,59 @@ function returnToMainMenu() {
 }
 
 async function initializeHuntApp() {
-  selectTheme(AppState.selectedTheme || 1);
+  const saved = loadLocalHuntState();
+  isRestoringSavedState = true;
+  const restoredTheme = (saved && Number(saved.selectedTheme) >= 1 && Number(saved.selectedTheme) <= 4)
+    ? Number(saved.selectedTheme)
+    : (AppState.selectedTheme || 1);
+  selectTheme(restoredTheme);
+  if (saved && (saved.paperSize === 'a4' || saved.paperSize === 'letter')) {
+    selectPaperSize(saved.paperSize);
+  }
+  if (saved && (saved.layout === 'portrait' || saved.layout === 'landscape')) {
+    selectPrintLayout(saved.layout);
+  }
+  isRestoringSavedState = false;
   navigateToStep(1);
 
   try {
     const data = await apiRequest('/api/init');
-    huntClues = Array.isArray(data.clues) ? data.clues : [];
+    const defaultClues = Array.isArray(data.clues) ? data.clues : [];
     if (data.slotLimits) backendSlotLimits = data.slotLimits;
+
+    isRestoringSavedState = true;
+    if (saved && Array.isArray(saved.clues) && saved.clues.length === defaultClues.length && defaultClues.length > 0) {
+      huntClues = defaultClues.map((item, idx) => {
+        const s = saved.clues[idx];
+        if (s && typeof s === 'object') {
+          const cleanLoc = typeof s.location === 'string'
+            ? s.location.replace(/[0-9]/g, '')
+            : (item.location || '');
+          const merged = {
+            ...item,
+            location: cleanLoc,
+            placeholder: (typeof s.placeholder === 'string' && s.placeholder) ? s.placeholder : item.placeholder,
+            disabled: !!s.disabled,
+            staticChecked: s.staticChecked !== false
+          };
+          merged.selectedForHunt = (typeof s.selectedForHunt === 'boolean')
+            ? s.selectedForHunt
+            : (!merged.disabled && (merged.isStatic ? merged.staticChecked !== false : merged.location.trim().length > 0));
+          return merged;
+        }
+        return { ...item };
+      });
+      recomputeLocalStep1Capacities(-1);
+    } else {
+      huntClues = defaultClues;
+    }
+
     invalidateAllContentCaches();
     syncHidingSpots();
     renderSpotsList();
+    isRestoringSavedState = false;
   } catch (err) {
+    isRestoringSavedState = false;
     const list = document.getElementById('spots-list');
     if (list) {
       list.innerHTML = `
