@@ -2419,6 +2419,8 @@ body {
     z-index: 5 !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: hidden !important;
+    contain: layout !important;
   }
   .card-content-inner {
     position: relative !important;
@@ -4281,7 +4283,9 @@ body {
 .clue5-encoded-wrap {
   position: absolute;
   top: 180px;
-  left: 50%;
+  left: 0;
+  right: 0;
+  width: 100%;
   z-index: 10;
   display: flex;
   flex-direction: row;
@@ -4289,8 +4293,6 @@ body {
   align-items: center;
   justify-content: center;
   white-space: nowrap;
-  width: max-content;
-  max-width: 100%;
   box-sizing: border-box;
 }
 
@@ -4541,8 +4543,10 @@ body {
 .clue6-answers-wrap {
   position: absolute;
   top: 0;
-  left: 50%;
-  transform: translate(calc(-50% + 0px), 516px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  transform: translateY(516px);
   z-index: 10;
   box-sizing: border-box;
   display: flex;
