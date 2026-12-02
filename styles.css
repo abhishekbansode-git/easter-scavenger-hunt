@@ -2298,6 +2298,8 @@ body {
     transform: scale(1.14) !important;
     transform-origin: center center !important;
     flex-shrink: 0 !important;
+    overflow: hidden !important;
+    contain: strict !important;
   }
   .paper-letter .card-scaler-landscape {
     transform: scale(1.11) !important;
@@ -2315,6 +2317,7 @@ body {
     margin: 0 !important;
     position: relative !important;
     overflow: hidden !important;
+    contain: strict !important;
     background: white !important;
   }
   .landscape-cut-guide {
@@ -2420,7 +2423,7 @@ body {
     margin: 0 !important;
     padding: 0 !important;
     overflow: hidden !important;
-    contain: layout !important;
+    contain: strict !important;
   }
   .card-content-inner {
     position: relative !important;
