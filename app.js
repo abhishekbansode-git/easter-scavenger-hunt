@@ -15,7 +15,7 @@ const PrintState = {
 
 const IS_ALL32_CATALOG = (typeof window !== 'undefined') && (
   window.HUNT_CATALOG_MODE === 'all32' ||
-  window.location.pathname.toLowerCase().endsWith('/allclues.html') ||
+  /\/allclues(\.html)?\/?$/i.test(window.location.pathname || '') ||
   new URLSearchParams(window.location.search).get('catalog') === 'all32'
 );
 const V2_LOCAL_STORAGE_KEY = IS_ALL32_CATALOG ? 'easter_hunt_v2_all32_state' : 'easter_hunt_v2_state';
