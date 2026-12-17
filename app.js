@@ -63,6 +63,7 @@ let mappingRequestSeq = 0;
 let previewRequestSeq = 0;
 let activePrintPromise = null;
 let printWarmSeq = 0;
+let printWarmDebounceTimer = null;
 let backendSlotLimits = null;
 const step2PreviewCache = new Map();
 const printDocCache = new Map();
@@ -75,6 +76,9 @@ function clearLockedStep2Mappings() {
 }
 
 function invalidateAllContentCaches() {
+  if (typeof clearScheduledPrintWarmup === 'function') {
+    clearScheduledPrintWarmup();
+  }
   step2PreviewCache.clear();
   printDocCache.clear();
   printWarmSeq += 1;
@@ -213,7 +217,7 @@ function selectTheme(themeId) {
     }
     renderCurrentCluePreview();
   }
-  invalidatePrintWarmup();
+  invalidatePrintWarmup({ debounceMs: 350 });
   saveLocalHuntState();
 }
 
@@ -2223,8 +2227,8 @@ function selectPrintLayout(layout) {
   if (portInd) portInd.textContent = (layout === 'portrait') ? '✓ Selected' : 'Select';
   if (landInd) landInd.textContent = (layout === 'landscape') ? '✓ Selected' : 'Select';
   updatePrintPageStyle();
-  if (typeof warmupPrintDocument === 'function') {
-    warmupPrintDocument(printWarmState.mode || 'game');
+  if (typeof invalidatePrintWarmup === 'function') {
+    invalidatePrintWarmup({ debounceMs: 350 });
   }
   saveLocalHuntState();
 }
@@ -2265,14 +2269,38 @@ const Step3PrintState = {
   activeMode: 'game'
 };
 
-function invalidatePrintWarmup() {
+function clearScheduledPrintWarmup() {
+  if (printWarmDebounceTimer) {
+    clearTimeout(printWarmDebounceTimer);
+    printWarmDebounceTimer = null;
+  }
+}
+
+function schedulePrintWarmup(targetMode = 'game', delayMs = 350) {
+  clearScheduledPrintWarmup();
+  printWarmDebounceTimer = setTimeout(() => {
+    printWarmDebounceTimer = null;
+    const step3 = document.getElementById('panel-step-3');
+    if (step3 && step3.style.display !== 'none') {
+      warmupPrintDocument(targetMode);
+    }
+  }, delayMs);
+}
+
+function invalidatePrintWarmup(options = {}) {
+  const debounceMs = Number(options && options.debounceMs) || 0;
+  clearScheduledPrintWarmup();
   printWarmSeq += 1;
   printWarmState.isWarmed = false;
   activePrintPromise = null;
   activePrintKey = '';
   const step3 = document.getElementById('panel-step-3');
   if (step3 && step3.style.display !== 'none') {
-    warmupPrintDocument(printWarmState.mode || 'game');
+    if (debounceMs > 0) {
+      schedulePrintWarmup(printWarmState.mode || 'game', debounceMs);
+    } else {
+      warmupPrintDocument(printWarmState.mode || 'game');
+    }
   } else {
     const root = document.getElementById('print-sheet-root');
     if (root) root.innerHTML = '';
@@ -2307,6 +2335,7 @@ function applyCachedPrintDocument(targetMode, printCacheKey, activeClues, signat
 }
 
 async function warmupPrintDocument(targetMode = 'game') {
+  clearScheduledPrintWarmup();
   const activeClues = getActiveHuntClues();
   const currentTheme = AppState.selectedTheme;
   const currentLayout = PrintState.layout || 'portrait';
