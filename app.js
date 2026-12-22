@@ -5,6 +5,11 @@
  * Zero mapping solver rules or cipher algorithms live in this file.
  */
 
+const isSafariBrowser = (typeof navigator !== 'undefined') && /^((?!chrome|android|crios|fxios|edgios).)*safari/i.test(navigator.userAgent || '');
+if (isSafariBrowser && typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
+  document.documentElement.classList.add('is-safari-browser');
+}
+
 const AppState = {
   selectedTheme: 1
 };
