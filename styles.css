@@ -85,6 +85,7 @@
   --font-roboto: 'Roboto', sans-serif;
   --font-title: var(--font-franklin);
   --font-body: var(--font-roboto);
+  --font-ui: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
   --clue-heading-font: var(--font-franklin);
   --clue-content-font: var(--font-roboto);
   --clue-grid-font: 'Libre Franklin', 'Franklin Gothic Medium', 'Roboto', sans-serif;
@@ -189,9 +190,9 @@ body {
 }
 
 .brand-title {
-  font-family: 'Libre Franklin', var(--font-franklin), -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-ui);
   font-size: 1.32rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   line-height: 1.2;
   margin: 0;
@@ -200,7 +201,7 @@ body {
 }
 
 .brand-title strong {
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .brand-title-accent {
@@ -223,7 +224,7 @@ body {
 
 .sidebar-section-title {
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.8px;
   color: #94a3b8;
@@ -236,7 +237,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.95rem;
   font-weight: 600;
   color: #64748b;
@@ -317,7 +318,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   padding: 8px 12px;
   border-radius: 12px;
   text-decoration: none;
@@ -382,7 +383,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   padding: 8px 12px;
   border-radius: 12px;
   text-decoration: none;
@@ -447,7 +448,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   padding: 8px 12px;
   border-radius: 12px;
   text-decoration: none;
@@ -565,9 +566,9 @@ body {
 }
 
 .panel-header h2 {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: clamp(1.25rem, 1.8vw, 1.45rem);
-  font-weight: 400;
+  font-weight: 700;
   color: #1e1b4b;
   margin: 0;
   line-height: 1.25;
@@ -576,7 +577,7 @@ body {
 }
 
 .panel-step-label {
-  font-weight: 400;
+  font-weight: 700;
   color: var(--primary-color);
   margin-right: 4px;
 }
@@ -624,9 +625,9 @@ body {
 }
 
 .step2-panel-header h2 {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: clamp(1.25rem, 1.8vw, 1.45rem);
-  font-weight: 400;
+  font-weight: 700;
   color: #1e1b4b;
   margin: 0;
   line-height: 1.25;
@@ -651,9 +652,9 @@ body {
 }
 
 .theme-title {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 1.2rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   min-width: 0;
 }
@@ -724,7 +725,7 @@ body {
 }
 
 .btn-primary {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -747,7 +748,7 @@ body {
 }
 
 .btn-answer-key {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -1048,9 +1049,9 @@ body {
 }
 
 .step1-title-row h2 {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: clamp(1.25rem, 1.8vw, 1.45rem);
-  font-weight: 400;
+  font-weight: 700;
   color: #1e1b4b;
   margin: 0;
   line-height: 1.25;
@@ -1075,7 +1076,7 @@ body {
 }
 
 .spots-counter-text {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.78rem;
   font-weight: 700;
   color: #4c1d95;
@@ -1085,7 +1086,7 @@ body {
 .spots-counter-text #spots-count {
   color: var(--primary-color);
   font-size: 0.88rem;
-  font-weight: 800;
+  font-weight: 700;
   margin-right: 2px;
 }
 
@@ -1125,7 +1126,7 @@ body {
   border: 1.5px solid #e2e8f0;
   border-radius: 10px;
   padding: 9px 15px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.85rem;
   font-weight: 700;
   color: #6b21a8;
@@ -1410,9 +1411,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .spot-badge {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.74rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #7c3aed;
   background: #f5f3ff;
   border: 1px solid #ddd6fe;
@@ -1438,7 +1439,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   gap: 10px;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.12);
   z-index: 999999;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.88rem;
   font-weight: 600;
   opacity: 0;
@@ -1604,7 +1605,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   background: #f0fdf4 !important;
   border-color: #bbf7d0 !important;
   font-size: 0.78rem !important;
-  font-weight: 800 !important;
+  font-weight: 700 !important;
 }
 
 .spot-btn-restore:hover:not(:disabled) {
@@ -1641,7 +1642,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--primary-color);
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.95rem;
   font-weight: 700;
   cursor: pointer;
@@ -1777,7 +1778,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
     justify-content: center;
     min-width: 26px;
     font-size: 0.74rem;
-    font-weight: 800;
+    font-weight: 700;
     padding: 4px 7px;
     border-radius: 6px;
     white-space: nowrap;
@@ -1873,7 +1874,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .btn-secondary {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2009,8 +2010,8 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 
 .diagram-pill-badge {
   font-size: 0.72rem;
-  font-weight: 800;
-  font-family: var(--font-title);
+  font-weight: 700;
+  font-family: var(--font-ui);
   background: #f3e8ff;
   color: #7c3aed;
   padding: 3px 10px;
@@ -2191,7 +2192,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .print-instructions-title {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.92rem;
   font-weight: 700;
   color: #1e293b;
@@ -2263,7 +2264,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 .loading-overlay-pct {
   font-family: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 0.88rem;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--primary-color);
   white-space: nowrap;
 }
@@ -2860,14 +2861,14 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 
 .deck-tag {
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.8px;
   color: #94a3b8;
 }
 
 .step3-active-theme-tag {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--primary-color);
@@ -2928,7 +2929,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   color: white;
   border-radius: 50%;
   font-size: 9px;
-  font-weight: 800;
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2961,9 +2962,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .step3-theme-name {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: clamp(0.73rem, 2.3vw, 0.82rem);
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   white-space: normal;
   line-height: 1.18;
@@ -3018,9 +3019,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .deck-clue-meta .clue-stepper-subtitle {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 1.15rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #4a044e;
   line-height: 1.2;
   margin: 0;
@@ -3051,7 +3052,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   background: white;
   color: #334155;
   border-radius: 10px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.88rem;
   font-weight: 700;
   cursor: pointer;
@@ -3105,7 +3106,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 .deck-clue-select {
   flex: 1;
   width: 100%;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.88rem;
   font-weight: 700;
   color: #1e1b4b;
@@ -3166,9 +3167,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   background: transparent;
   padding: 10px 10px;
   border-radius: 8px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: clamp(0.74rem, 2.4vw, 0.86rem);
-  font-weight: 800;
+  font-weight: 700;
   color: #64748b;
   cursor: pointer;
   display: inline-flex;
@@ -3235,7 +3236,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 
 .deck-text-input {
   width: 100%;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 1.05rem;
   font-weight: 700;
   padding: 11px 14px 11px 42px;
@@ -3366,9 +3367,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .clue-nav-num {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 1.02rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   letter-spacing: 0.2px;
   line-height: 1.2;
@@ -3397,7 +3398,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   background: #ffffff;
   color: #334155;
   border-radius: 10px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.86rem;
   font-weight: 700;
   cursor: pointer;
@@ -3438,9 +3439,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   background: #faf5ff;
   border: 1px solid #e9d5ff;
   border-radius: 999px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #6b21a8;
   letter-spacing: 0.4px;
 }
@@ -3662,7 +3663,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
     min-height: 52px !important;
     height: auto !important;
     padding: 14px 24px !important;
-    font-family: var(--font-title) !important;
+    font-family: var(--font-ui) !important;
     font-size: 1.05rem !important;
     font-weight: 700 !important;
     line-height: 1.25 !important;
@@ -3752,7 +3753,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
     min-height: 52px !important;
     height: auto !important;
     padding: 14px 20px !important;
-    font-family: var(--font-title) !important;
+    font-family: var(--font-ui) !important;
     font-size: 1.05rem !important;
     font-weight: 700 !important;
     line-height: 1.25 !important;
@@ -3894,7 +3895,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   background: transparent;
   padding: 8px 16px;
   border-radius: 8px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.86rem;
   font-weight: 700;
   color: #64748b;
@@ -3942,7 +3943,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   border: 1.5px solid #cbd5e1;
   border-radius: 10px;
   padding: 8px 14px;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--text-dark);
@@ -4254,7 +4255,7 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   border: 1.5px solid #cbd5e1;
   background: white;
   color: #1e293b;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.86rem;
   font-weight: 700;
   padding: 7px 13px;
@@ -4293,9 +4294,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .clue-stepper-title {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.95rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   letter-spacing: 0.3px;
   line-height: 1.2;
@@ -8029,9 +8030,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .menu-hero-title {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: clamp(1.8rem, 4vw, 2.3rem);
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   margin: 0;
   line-height: 1.15;
@@ -8076,9 +8077,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   border-radius: 50%;
   background: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%);
   color: #ffffff;
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 0.95rem;
-  font-weight: 800;
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8088,9 +8089,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .main-step-title {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 1.05rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   line-height: 1.25;
   margin-bottom: 8px;
@@ -8185,9 +8186,9 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
 }
 
 .menu-action-title {
-  font-family: var(--font-title);
+  font-family: var(--font-ui);
   font-size: 1.08rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #1e1b4b;
   line-height: 1.2;
 }
