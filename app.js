@@ -289,8 +289,14 @@ function normalizeLocationCanonical(str) {
 }
 
 function getInvalidLocationMessage(rawValue) {
-  return /[0-9]/.test(rawValue || '')
-    ? "Numbers are not allowed in hiding spots. Use letters only."
+  const s = rawValue || '';
+  const hasDigits = /[0-9]/.test(s);
+  const hasOther = /[^a-zA-Z0-9 ]/.test(s);
+  if (hasDigits && hasOther) {
+    return "Only English letters (A–Z) and spaces are allowed. Numbers and other characters were removed.";
+  }
+  return hasDigits
+    ? "Numbers are not allowed in hiding spots. Use English letters (A–Z) only."
     : "Only English letters (A–Z) and spaces are allowed in hiding spots.";
 }
 
@@ -2010,10 +2016,101 @@ function setOverlayPausedState(prefix, actionsHtml) {
   if (overlay) overlay.style.display = 'flex';
 }
 
+const svgImageLoadCache = new Map();
+const FONT_READY_TIMEOUT_MS = 4000;
+
+function stripRetryParam(rawUrl) {
+  return String(rawUrl || '').replace(/([?&])retry=\d+$/, '').replace(/[?&]$/, '');
+}
+
+function getSvgImageHref(svgImgEl) {
+  if (!svgImgEl) return '';
+  const direct = (typeof svgImgEl.getAttribute === 'function')
+    ? (svgImgEl.getAttribute('href') || svgImgEl.getAttribute('xlink:href') || '')
+    : '';
+  if (direct) return direct;
+  if (svgImgEl.href && typeof svgImgEl.href.baseVal === 'string') return svgImgEl.href.baseVal;
+  return '';
+}
+
+function getContainerSvgImages(containerEl) {
+  if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return [];
+  const list = containerEl.querySelectorAll('image');
+  return list ? Array.from(list) : [];
+}
+
+function ensureSvgImagePreload(rawUrl, forceRetry = false) {
+  const cleanUrl = stripRetryParam(rawUrl);
+  if (!cleanUrl || /^data:/i.test(cleanUrl)) return null;
+
+  const existing = svgImageLoadCache.get(cleanUrl);
+  if (existing && (!forceRetry || existing.state === 'ready')) {
+    return existing;
+  }
+
+  if (typeof Image !== 'function') {
+    const fallback = { state: 'ready', img: null, url: cleanUrl };
+    svgImageLoadCache.set(cleanUrl, fallback);
+    return fallback;
+  }
+
+  const fetchUrl = forceRetry
+    ? `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}retry=${Date.now()}`
+    : cleanUrl;
+  const loader = new Image();
+  const entry = { state: 'pending', img: loader, url: fetchUrl };
+  svgImageLoadCache.set(cleanUrl, entry);
+
+  const settle = (ok) => {
+    if (svgImageLoadCache.get(cleanUrl) !== entry) return;
+    entry.state = ok ? 'ready' : 'error';
+  };
+  if (typeof loader.addEventListener === 'function') {
+    loader.addEventListener('load', () => settle(loader.naturalWidth > 0), { once: true });
+    loader.addEventListener('error', () => settle(false), { once: true });
+  } else {
+    loader.onload = () => settle(loader.naturalWidth > 0);
+    loader.onerror = () => settle(false);
+  }
+  loader.src = fetchUrl;
+  if (loader.complete) {
+    settle(loader.naturalWidth > 0);
+  }
+  return entry;
+}
+
+function areFontsReadyNow() {
+  if (typeof document === 'undefined' || !document.fonts) return true;
+  return document.fonts.status === 'loaded';
+}
+
+async function waitForFontsReady(timeoutMs = FONT_READY_TIMEOUT_MS) {
+  if (typeof document === 'undefined' || !document.fonts || !document.fonts.ready) return;
+  if (document.fonts.status === 'loaded') return;
+  let timer = null;
+  try {
+    await Promise.race([
+      document.fonts.ready.catch(() => {}),
+      new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function areContainerImagesReady(containerEl) {
   if (!containerEl) return true;
   const imgs = Array.from(containerEl.querySelectorAll('img'));
-  return imgs.every(img => img.complete && img.naturalWidth > 0);
+  if (!imgs.every(img => img.complete && img.naturalWidth > 0)) return false;
+
+  const svgImgs = getContainerSvgImages(containerEl);
+  for (const svgImg of svgImgs) {
+    const cleanUrl = stripRetryParam(getSvgImageHref(svgImg));
+    if (!cleanUrl || /^data:/i.test(cleanUrl)) continue;
+    const cached = svgImageLoadCache.get(cleanUrl);
+    if (!cached || cached.state !== 'ready') return false;
+  }
+  return true;
 }
 
 function cancelImageLoadRun(runState) {
@@ -2045,8 +2142,9 @@ function trackContainerImages(containerEl, runState, { forceRetryBroken = false,
   cancelImageLoadRun(runState);
   const myRunId = runState.runId;
   const imgs = containerEl ? Array.from(containerEl.querySelectorAll('img')) : [];
+  const svgImgs = getContainerSvgImages(containerEl);
 
-  if (imgs.length === 0) {
+  if (imgs.length === 0 && svgImgs.length === 0) {
     if (onUpdate) onUpdate({ status: 'ready', pct: 100, readyCount: 0, totalCount: 0, timedOut: false, runId: myRunId });
     return myRunId;
   }
@@ -2054,7 +2152,7 @@ function trackContainerImages(containerEl, runState, { forceRetryBroken = false,
   const urlEntries = new Map();
   imgs.forEach(img => {
     const rawSrc = img.getAttribute('src') || img.src || '';
-    const cleanUrl = rawSrc.replace(/([?&])retry=\d+$/, '').replace(/[?&]$/, '');
+    const cleanUrl = stripRetryParam(rawSrc);
     if (!cleanUrl) return;
     if (forceRetryBroken && img.naturalWidth === 0) {
       const sep = cleanUrl.includes('?') ? '&' : '?';
@@ -2064,6 +2162,27 @@ function trackContainerImages(containerEl, runState, { forceRetryBroken = false,
       urlEntries.set(cleanUrl, { state: 'pending', els: [] });
     }
     urlEntries.get(cleanUrl).els.push(img);
+  });
+
+  svgImgs.forEach(svgImg => {
+    const rawHref = getSvgImageHref(svgImg);
+    const cleanUrl = stripRetryParam(rawHref);
+    if (!cleanUrl || /^data:/i.test(cleanUrl)) return;
+    const cached = svgImageLoadCache.get(cleanUrl);
+    const shouldRetry = forceRetryBroken && (!cached || cached.state !== 'ready');
+    const preloaded = ensureSvgImagePreload(cleanUrl, shouldRetry);
+    if (shouldRetry && preloaded && preloaded.url && typeof svgImg.setAttribute === 'function') {
+      svgImg.setAttribute('href', preloaded.url);
+    }
+    if (!urlEntries.has(cleanUrl)) {
+      urlEntries.set(cleanUrl, { state: 'pending', els: [] });
+    }
+    if (preloaded && preloaded.img) {
+      const entryEls = urlEntries.get(cleanUrl).els;
+      if (!entryEls.includes(preloaded.img)) entryEls.push(preloaded.img);
+    } else if (preloaded && preloaded.state === 'ready') {
+      urlEntries.get(cleanUrl).state = 'ready';
+    }
   });
 
   const entries = Array.from(urlEntries.values());
@@ -2322,6 +2441,9 @@ function applyCachedPrintDocument(targetMode, printCacheKey, activeClues, signat
         img.decode().catch(() => {});
       }
     });
+    getContainerSvgImages(root).forEach(svgImg => {
+      ensureSvgImagePreload(getSvgImageHref(svgImg), false);
+    });
   }
   printWarmState = {
     isWarmed: true,
@@ -2427,6 +2549,9 @@ async function warmupPrintDocument(targetMode = 'game') {
           img.decode().catch(() => {});
         }
       });
+      getContainerSvgImages(root).forEach(svgImg => {
+        ensureSvgImagePreload(getSvgImageHref(svgImg), false);
+      });
     }
 
     printWarmState = {
@@ -2490,9 +2615,15 @@ function addSharedDesign2PreloadUrls(urls, base = '') {
   });
 }
 
+const PRELOAD_CONCURRENCY = 6;
+let _preloadQueueRunId = 0;
+let _activePreloadThemeId = null;
+let _preloadInFlight = 0;
+let _activePreloadPump = null;
+
 function preloadThemeAssets(themeId = (typeof AppState !== 'undefined' && AppState.selectedTheme) ? AppState.selectedTheme : 1) {
   if (_preloadedThemeSet.has(themeId)) return;
-  _preloadedThemeSet.add(themeId);
+  if (_activePreloadThemeId === themeId) return;
 
   const prefix = (typeof getAssetBaseUrl === 'function') ? getAssetBaseUrl() : '';
   const base = prefix ? (prefix.endsWith('/') ? prefix : `${prefix}/`) : '';
@@ -2548,14 +2679,65 @@ function preloadThemeAssets(themeId = (typeof AppState !== 'undefined' && AppSta
     for (let i = 1; i <= 12; i++) urls.push(`${base}assets/theme 4/border ${i}.png`);
   }
 
+  const pendingUrls = [];
+  const seenInBatch = new Set();
   urls.forEach(url => {
-    if (_preloadedAssetUrls.has(url)) return;
-    _preloadedAssetUrls.add(url);
-    const img = new Image();
-    img.decoding = 'async';
-    img.src = url;
-    if (img.decode) img.decode().catch(() => {});
+    if (_preloadedAssetUrls.has(url) || seenInBatch.has(url)) return;
+    seenInBatch.add(url);
+    pendingUrls.push(url);
   });
+
+  if (pendingUrls.length === 0) {
+    _preloadedThemeSet.add(themeId);
+    return;
+  }
+
+  const myQueueId = ++_preloadQueueRunId;
+  _activePreloadThemeId = themeId;
+  let nextIdx = 0;
+
+  const pump = () => {
+    if (myQueueId !== _preloadQueueRunId) return;
+    while (_preloadInFlight < PRELOAD_CONCURRENCY && nextIdx < pendingUrls.length) {
+      const url = pendingUrls[nextIdx++];
+      if (_preloadedAssetUrls.has(url)) continue;
+      _preloadedAssetUrls.add(url);
+      _preloadInFlight++;
+
+      const img = new Image();
+      img.decoding = 'async';
+      try { img.fetchPriority = 'low'; } catch (_) {}
+
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        _preloadInFlight = Math.max(0, _preloadInFlight - 1);
+        if (typeof _activePreloadPump === 'function') _activePreloadPump();
+      };
+
+      if (typeof img.addEventListener === 'function') {
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      } else {
+        img.onload = done;
+        img.onerror = done;
+      }
+
+      img.src = url;
+      if (img.decode) img.decode().catch(() => {});
+      if (img.complete) done();
+    }
+
+    if (nextIdx >= pendingUrls.length && myQueueId === _preloadQueueRunId) {
+      _preloadedThemeSet.add(themeId);
+      _activePreloadThemeId = null;
+      _activePreloadPump = null;
+    }
+  };
+
+  _activePreloadPump = pump;
+  pump();
 }
 
 const preloadAllThemeAssets = preloadThemeAssets;
@@ -2679,7 +2861,16 @@ function openStep3PrintLoadingOverlay(forceRetryBroken = false) {
       if (status === 'ready' && !completed) {
         completed = true;
         if (Step3PrintState.slowTimer) { clearTimeout(Step3PrintState.slowTimer); Step3PrintState.slowTimer = null; }
-        finishStep3OverlayAndPrint(runId);
+        if (areFontsReadyNow()) {
+          finishStep3OverlayAndPrint(runId);
+        } else {
+          const { titleEl } = getOverlayEls('step3');
+          if (titleEl) titleEl.textContent = 'Loading fonts...';
+          waitForFontsReady().then(() => {
+            if (runId !== Step3PrintState.runId || !Step3PrintState.isOverlayOpen) return;
+            finishStep3OverlayAndPrint(runId);
+          });
+        }
       } else if (status === 'error' && !completed) {
         completed = true;
         if (Step3PrintState.slowTimer) { clearTimeout(Step3PrintState.slowTimer); Step3PrintState.slowTimer = null; }
@@ -2721,7 +2912,7 @@ async function prepareAndTrackStep3Print(mode, forceRetryBroken = false) {
 
   if (isWarm || applyCachedPrintDocument(mode, printCacheKey, activeClues, signature)) {
     const root = document.getElementById('print-sheet-root');
-    if (areContainerImagesReady(root) && !forceRetryBroken) {
+    if (areContainerImagesReady(root) && areFontsReadyNow() && !forceRetryBroken) {
       executePrintNow(mode);
     } else {
       openStep3PrintLoadingOverlay(forceRetryBroken);
@@ -2759,7 +2950,7 @@ async function prepareAndTrackStep3Print(mode, forceRetryBroken = false) {
   }
 
   const root = document.getElementById('print-sheet-root');
-  if (areContainerImagesReady(root)) {
+  if (areContainerImagesReady(root) && areFontsReadyNow()) {
     if (pctEl) pctEl.textContent = '100%';
     if (fillEl) fillEl.style.width = '100%';
     finishStep3OverlayAndPrint(myRunId);
