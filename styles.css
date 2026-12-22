@@ -2357,6 +2357,22 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   z-index: -999;
 }
 
+@media screen {
+  #print-sheet-root.safari-print-prep {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    overflow: visible;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: none;
+    background: #ffffff;
+    z-index: -999;
+  }
+}
+
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

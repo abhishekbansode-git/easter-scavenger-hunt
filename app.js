@@ -9,6 +9,57 @@ const isSafariBrowser = (typeof navigator !== 'undefined') && /^((?!chrome|andro
 if (isSafariBrowser && typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
   document.documentElement.classList.add('is-safari-browser');
 }
+const decodedImgElements = (typeof WeakSet === 'function') ? new WeakSet() : null;
+const SAFARI_DECODE_TIMEOUT_MS = 4000;
+let currentPrintRootVersion = 0;
+let safariPaintedVersion = -1;
+
+function areSafariPrintBitmapsReady(containerEl) {
+  if (!isSafariBrowser) return true;
+  if (!containerEl || currentPrintRootVersion === 0 || safariPaintedVersion !== currentPrintRootVersion) return false;
+  if (!decodedImgElements) return true;
+  const imgs = Array.from(containerEl.querySelectorAll('img'));
+  return imgs.every(img => decodedImgElements.has(img));
+}
+
+function clearSafariPrintPrep() {
+  if (!isSafariBrowser) return;
+  const root = document.getElementById('print-sheet-root');
+  if (root && root.classList) root.classList.remove('safari-print-prep');
+}
+
+async function waitForSafariPrintPaint(containerEl, versionToMark, timeoutMs = SAFARI_DECODE_TIMEOUT_MS) {
+  if (!isSafariBrowser || !containerEl) return;
+  if (containerEl.classList) containerEl.classList.add('safari-print-prep');
+  const imgs = Array.from(containerEl.querySelectorAll('img'));
+  const pending = imgs.map(img => {
+    if (decodedImgElements && decodedImgElements.has(img)) return Promise.resolve();
+    const p = (typeof img.decode === 'function')
+      ? img.decode().catch(() => {})
+      : Promise.resolve();
+    return p.then(() => {
+      if (decodedImgElements) decodedImgElements.add(img);
+    });
+  });
+  if (pending.length > 0) {
+    let timer = null;
+    try {
+      await Promise.race([
+        Promise.all(pending),
+        new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }
+  await new Promise(r => setTimeout(r, 80));
+  if (versionToMark === currentPrintRootVersion) {
+    safariPaintedVersion = versionToMark;
+  }
+}
 
 const AppState = {
   selectedTheme: 1
@@ -2438,6 +2489,8 @@ function applyCachedPrintDocument(targetMode, printCacheKey, activeClues, signat
   const currentTheme = AppState.selectedTheme;
   const root = document.getElementById('print-sheet-root');
   if (root) {
+    currentPrintRootVersion += 1;
+    clearSafariPrintPrep();
     root.className = cachedDoc.rootClassName || `print-root layout-${currentLayout} paper-a4`;
     root.innerHTML = cachedDoc.html || '';
     const imgs = root.querySelectorAll('img');
@@ -2546,6 +2599,8 @@ async function warmupPrintDocument(targetMode = 'game') {
 
     const root = document.getElementById('print-sheet-root');
     if (root) {
+      currentPrintRootVersion += 1;
+      clearSafariPrintPrep();
       root.className = rootClassName;
       root.innerHTML = html;
       const imgs = root.querySelectorAll('img');
@@ -2770,6 +2825,7 @@ function cancelStep3PrintOverlay() {
   const overlay = document.getElementById('step3-print-overlay');
   if (overlay) overlay.style.display = 'none';
   if (!Step3PrintState.isPrinting) {
+    clearSafariPrintPrep();
     setStep3ButtonsLocked(false);
   }
 }
@@ -2790,6 +2846,7 @@ function executePrintNow(mode) {
     document.title = originalTitle;
     Step3PrintState.isPrinting = false;
     if (!Step3PrintState.isOverlayOpen) {
+      clearSafariPrintPrep();
       setStep3ButtonsLocked(false);
     }
   }
@@ -2866,12 +2923,18 @@ function openStep3PrintLoadingOverlay(forceRetryBroken = false) {
       if (status === 'ready' && !completed) {
         completed = true;
         if (Step3PrintState.slowTimer) { clearTimeout(Step3PrintState.slowTimer); Step3PrintState.slowTimer = null; }
-        if (areFontsReadyNow()) {
+        const needFonts = !areFontsReadyNow();
+        const needSafariPaint = isSafariBrowser && !areSafariPrintBitmapsReady(root);
+        if (!needFonts && !needSafariPaint) {
           finishStep3OverlayAndPrint(runId);
         } else {
           const { titleEl } = getOverlayEls('step3');
-          if (titleEl) titleEl.textContent = 'Loading fonts...';
-          waitForFontsReady().then(() => {
+          if (titleEl) titleEl.textContent = needFonts ? 'Loading fonts...' : 'Preparing print preview...';
+          const targetVer = currentPrintRootVersion;
+          Promise.all([
+            needFonts ? waitForFontsReady() : Promise.resolve(),
+            needSafariPaint ? waitForSafariPrintPaint(root, targetVer) : Promise.resolve()
+          ]).then(() => {
             if (runId !== Step3PrintState.runId || !Step3PrintState.isOverlayOpen) return;
             finishStep3OverlayAndPrint(runId);
           });
@@ -2917,7 +2980,7 @@ async function prepareAndTrackStep3Print(mode, forceRetryBroken = false) {
 
   if (isWarm || applyCachedPrintDocument(mode, printCacheKey, activeClues, signature)) {
     const root = document.getElementById('print-sheet-root');
-    if (areContainerImagesReady(root) && areFontsReadyNow() && !forceRetryBroken) {
+    if (areContainerImagesReady(root) && areFontsReadyNow() && areSafariPrintBitmapsReady(root) && !forceRetryBroken) {
       executePrintNow(mode);
     } else {
       openStep3PrintLoadingOverlay(forceRetryBroken);
@@ -2955,7 +3018,7 @@ async function prepareAndTrackStep3Print(mode, forceRetryBroken = false) {
   }
 
   const root = document.getElementById('print-sheet-root');
-  if (areContainerImagesReady(root) && areFontsReadyNow()) {
+  if (areContainerImagesReady(root) && areFontsReadyNow() && areSafariPrintBitmapsReady(root)) {
     if (pctEl) pctEl.textContent = '100%';
     if (fillEl) fillEl.style.width = '100%';
     finishStep3OverlayAndPrint(myRunId);
