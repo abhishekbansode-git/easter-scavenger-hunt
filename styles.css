@@ -2358,22 +2358,6 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   z-index: -999;
 }
 
-@media screen {
-  #print-sheet-root.safari-print-prep {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
-    height: 100vh;
-    overflow: visible;
-    opacity: 1;
-    visibility: visible;
-    pointer-events: none;
-    background: #ffffff;
-    z-index: -999;
-  }
-}
-
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
@@ -2639,88 +2623,6 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
     -webkit-backface-visibility: visible !important;
     backface-visibility: visible !important;
     transform-style: flat !important;
-  }
-
-  /* Safari-only print fix: fit inside Safari's forced A4 margins (68->34 pages) with even centering */
-  html.is-safari-browser,
-  html.is-safari-browser body {
-    width: auto !important;
-    min-height: 0 !important;
-    height: auto !important;
-    overflow: visible !important;
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-
-  html.is-safari-browser #print-sheet-root {
-    width: auto !important;
-    height: auto !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    display: block !important;
-  }
-
-  html.is-safari-browser .paper-a4.layout-portrait .print-page {
-    display: block !important;
-    position: relative !important;
-    box-sizing: border-box !important;
-    width: 180mm !important;
-    height: 256mm !important;
-    max-width: 180mm !important;
-    max-height: 256mm !important;
-    margin: 0 auto !important;
-    padding: 5mm 0 0 0 !important;
-    overflow: hidden !important;
-    page-break-after: always !important;
-    break-after: page !important;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-  }
-
-  html.is-safari-browser .paper-a4.layout-portrait .print-page:last-child {
-    page-break-after: auto !important;
-    break-after: auto !important;
-  }
-
-  html.is-safari-browser .paper-a4 .card-scaler-portrait {
-    position: static !important;
-    display: block !important;
-    width: 480px !important;
-    height: 678.968px !important;
-    max-width: 480px !important;
-    max-height: 678.968px !important;
-    zoom: 1.37 !important;
-    transform: none !important;
-    margin: 0 auto !important;
-    padding: 0 !important;
-  }
-
-  html.is-safari-browser .paper-a4.layout-landscape .print-page,
-  html.is-safari-browser .landscape-page {
-    width: 260mm !important;
-    height: 180mm !important;
-    max-width: 260mm !important;
-    max-height: 180mm !important;
-    margin: 0 auto !important;
-    overflow: hidden !important;
-  }
-
-  html.is-safari-browser .paper-a4 .card-scaler-landscape {
-    zoom: 0.96 !important;
-    transform: none !important;
-  }
-
-  html.is-safari-browser img:not(.maze-render-svg),
-  html.is-safari-browser .clue1-corner-bunny,
-  html.is-safari-browser .clue1-corner-bunny img,
-  html.is-safari-browser .theme-clue-graphic-wrap,
-  html.is-safari-browser .theme-clue-graphic-wrap img,
-  html.is-safari-browser .theme-clue-img,
-  html.is-safari-browser .clue3-graphics-container img,
-  html.is-safari-browser .clue-egg-img,
-  html.is-safari-browser .print-border-img {
-    -webkit-backface-visibility: visible !important;
-    backface-visibility: visible !important;
   }
 
   /* Shared Card Structure (Exact Step 2 Studio Alignment) */

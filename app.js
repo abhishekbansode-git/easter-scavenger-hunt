@@ -5,70 +5,6 @@
  * Zero mapping solver rules or cipher algorithms live in this file.
  */
 
-const isSafariBrowser = (typeof navigator !== 'undefined') && /^((?!chrome|android|crios|fxios|edgios).)*safari/i.test(navigator.userAgent || '');
-if (isSafariBrowser && typeof document !== 'undefined' && document.documentElement && document.documentElement.classList) {
-  document.documentElement.classList.add('is-safari-browser');
-}
-const decodedImgElements = (typeof WeakSet === 'function') ? new WeakSet() : null;
-const SAFARI_DECODE_TIMEOUT_MS = 4000;
-let currentPrintRootVersion = 0;
-let safariPaintedVersion = -1;
-
-function areSafariPrintBitmapsReady(containerEl) {
-  if (!isSafariBrowser) return true;
-  if (!containerEl || currentPrintRootVersion === 0 || safariPaintedVersion !== currentPrintRootVersion) return false;
-  if (!decodedImgElements) return true;
-  const imgs = Array.from(containerEl.querySelectorAll('img'));
-  return imgs.every(img => decodedImgElements.has(img));
-}
-
-function clearSafariPrintPrep() {
-  if (!isSafariBrowser) return;
-  const root = document.getElementById('print-sheet-root');
-  if (root && root.classList) root.classList.remove('safari-print-prep');
-}
-
-async function waitForSafariPrintPaint(containerEl, versionToMark, timeoutMs = SAFARI_DECODE_TIMEOUT_MS) {
-  if (!isSafariBrowser || !containerEl) return true;
-  if (containerEl.classList) containerEl.classList.add('safari-print-prep');
-  const imgs = Array.from(containerEl.querySelectorAll('img'));
-  let allDecoded = true;
-  const pending = imgs.map(img => {
-    if (decodedImgElements && decodedImgElements.has(img)) return Promise.resolve();
-    const p = (typeof img.decode === 'function')
-      ? img.decode().then(() => {
-          if (decodedImgElements) decodedImgElements.add(img);
-        }).catch(() => {
-          allDecoded = false;
-        })
-      : Promise.resolve().then(() => {
-          if (decodedImgElements) decodedImgElements.add(img);
-        });
-    return p;
-  });
-  let timedOut = false;
-  if (pending.length > 0) {
-    let timer = null;
-    try {
-      timedOut = await Promise.race([
-        Promise.all(pending).then(() => false),
-        new Promise(resolve => { timer = setTimeout(() => resolve(true), timeoutMs); })
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-  if (typeof requestAnimationFrame === 'function') {
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  }
-  await new Promise(r => setTimeout(r, 80));
-  const ok = allDecoded && !timedOut;
-  if (ok && versionToMark === currentPrintRootVersion) {
-    safariPaintedVersion = versionToMark;
-  }
-  return ok;
-}
-
 const AppState = {
   selectedTheme: 1
 };
@@ -2535,8 +2471,6 @@ function applyCachedPrintDocument(targetMode, printCacheKey, activeClues, signat
   const currentTheme = AppState.selectedTheme;
   const root = document.getElementById('print-sheet-root');
   if (root) {
-    currentPrintRootVersion += 1;
-    clearSafariPrintPrep();
     root.className = cachedDoc.rootClassName || `print-root layout-${currentLayout} paper-a4`;
     root.innerHTML = cachedDoc.html || '';
     const imgs = root.querySelectorAll('img');
@@ -2645,8 +2579,6 @@ async function warmupPrintDocument(targetMode = 'game') {
 
     const root = document.getElementById('print-sheet-root');
     if (root) {
-      currentPrintRootVersion += 1;
-      clearSafariPrintPrep();
       root.className = rootClassName;
       root.innerHTML = html;
       const imgs = root.querySelectorAll('img');
@@ -2893,7 +2825,6 @@ function cancelStep3PrintOverlay() {
   const overlay = document.getElementById('step3-print-overlay');
   if (overlay) overlay.style.display = 'none';
   if (!Step3PrintState.isPrinting) {
-    clearSafariPrintPrep();
     setStep3ButtonsLocked(false);
   }
 }
@@ -2914,7 +2845,6 @@ function executePrintNow(mode) {
     document.title = originalTitle;
     Step3PrintState.isPrinting = false;
     if (!Step3PrintState.isOverlayOpen) {
-      clearSafariPrintPrep();
       setStep3ButtonsLocked(false);
     }
   }
@@ -2991,30 +2921,19 @@ function openStep3PrintLoadingOverlay(forceRetryBroken = false) {
       if (status === 'ready' && !completed) {
         completed = true;
         if (Step3PrintState.slowTimer) { clearTimeout(Step3PrintState.slowTimer); Step3PrintState.slowTimer = null; }
-        const needFonts = !areFontsReadyNow();
-        const needSafariPaint = isSafariBrowser && !areSafariPrintBitmapsReady(root);
-        if (!needFonts && !needSafariPaint) {
+        if (areFontsReadyNow()) {
           finishStep3OverlayAndPrint(runId);
         } else {
           const { titleEl } = getOverlayEls('step3');
-          if (titleEl) titleEl.textContent = needFonts ? 'Loading fonts...' : 'Preparing print preview...';
-          const targetVer = currentPrintRootVersion;
-          Promise.all([
-            needFonts ? waitForFontsReady() : Promise.resolve(true),
-            needSafariPaint ? waitForSafariPrintPaint(root, targetVer) : Promise.resolve(true)
-          ]).then(([fontsOk, safariOk]) => {
+          if (titleEl) titleEl.textContent = 'Loading fonts...';
+          waitForFontsReady().then((fontsOk) => {
             if (runId !== Step3PrintState.runId || !Step3PrintState.isOverlayOpen) return;
-            if (!fontsOk || !safariOk) {
-              const subText = (!fontsOk && !safariOk)
-                ? 'Fonts and some print graphics are still finishing loading. Tap Try Again, or Continue Anyway to print now.'
-                : (!fontsOk
-                  ? 'Fonts are still loading on a slow connection. Tap Try Again, or Continue Anyway to print now.'
-                  : 'Some print graphics could not finish preparing in Safari. Tap Try Again, or Continue Anyway to print now.');
+            if (!fontsOk) {
               setOverlayPausedState('step3', `
                 <button type="button" class="loading-overlay-btn primary" onclick="retryStep3PrintOverlay()">Try Again</button>
                 <button type="button" class="loading-overlay-btn" onclick="continueAnywayPrintOverlay()">Continue Anyway</button>
                 <button type="button" class="loading-overlay-btn" onclick="cancelStep3PrintOverlay()">Close</button>
-              `, subText);
+              `, 'Fonts are still loading on a slow connection. Tap Try Again, or Continue Anyway to print now.');
               return;
             }
             finishStep3OverlayAndPrint(runId);
@@ -3061,7 +2980,7 @@ async function prepareAndTrackStep3Print(mode, forceRetryBroken = false) {
 
   if (isWarm || applyCachedPrintDocument(mode, printCacheKey, activeClues, signature)) {
     const root = document.getElementById('print-sheet-root');
-    if (areContainerImagesReady(root) && areFontsReadyNow() && areSafariPrintBitmapsReady(root) && !forceRetryBroken) {
+    if (areContainerImagesReady(root) && areFontsReadyNow() && !forceRetryBroken) {
       executePrintNow(mode);
     } else {
       openStep3PrintLoadingOverlay(forceRetryBroken);
@@ -3099,7 +3018,7 @@ async function prepareAndTrackStep3Print(mode, forceRetryBroken = false) {
   }
 
   const root = document.getElementById('print-sheet-root');
-  if (areContainerImagesReady(root) && areFontsReadyNow() && areSafariPrintBitmapsReady(root)) {
+  if (areContainerImagesReady(root) && areFontsReadyNow()) {
     if (pctEl) pctEl.textContent = '100%';
     if (fillEl) fillEl.style.width = '100%';
     finishStep3OverlayAndPrint(myRunId);
