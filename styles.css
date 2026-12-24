@@ -2968,7 +2968,14 @@ body.is-all32-catalog .step1-scroll-arrow.is-hidden {
   color: #1e1b4b;
   white-space: normal;
   line-height: 1.18;
-  overflow-wrap: break-word;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+@media (max-width: 360px) {
+  .step3-theme-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .step3-theme-sub {

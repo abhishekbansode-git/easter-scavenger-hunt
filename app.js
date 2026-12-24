@@ -29,24 +29,30 @@ function clearSafariPrintPrep() {
 }
 
 async function waitForSafariPrintPaint(containerEl, versionToMark, timeoutMs = SAFARI_DECODE_TIMEOUT_MS) {
-  if (!isSafariBrowser || !containerEl) return;
+  if (!isSafariBrowser || !containerEl) return true;
   if (containerEl.classList) containerEl.classList.add('safari-print-prep');
   const imgs = Array.from(containerEl.querySelectorAll('img'));
+  let allDecoded = true;
   const pending = imgs.map(img => {
     if (decodedImgElements && decodedImgElements.has(img)) return Promise.resolve();
     const p = (typeof img.decode === 'function')
-      ? img.decode().catch(() => {})
-      : Promise.resolve();
-    return p.then(() => {
-      if (decodedImgElements) decodedImgElements.add(img);
-    });
+      ? img.decode().then(() => {
+          if (decodedImgElements) decodedImgElements.add(img);
+        }).catch(() => {
+          allDecoded = false;
+        })
+      : Promise.resolve().then(() => {
+          if (decodedImgElements) decodedImgElements.add(img);
+        });
+    return p;
   });
+  let timedOut = false;
   if (pending.length > 0) {
     let timer = null;
     try {
-      await Promise.race([
-        Promise.all(pending),
-        new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })
+      timedOut = await Promise.race([
+        Promise.all(pending).then(() => false),
+        new Promise(resolve => { timer = setTimeout(() => resolve(true), timeoutMs); })
       ]);
     } finally {
       if (timer) clearTimeout(timer);
@@ -56,9 +62,11 @@ async function waitForSafariPrintPaint(containerEl, versionToMark, timeoutMs = S
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   }
   await new Promise(r => setTimeout(r, 80));
-  if (versionToMark === currentPrintRootVersion) {
+  const ok = allDecoded && !timedOut;
+  if (ok && versionToMark === currentPrintRootVersion) {
     safariPaintedVersion = versionToMark;
   }
+  return ok;
 }
 
 const AppState = {
@@ -159,6 +167,7 @@ function getAssetBaseUrl() {
 }
 
 const API_REQUEST_TIMEOUT_MS = 25000;
+const SERVICE_TROUBLE_MESSAGE = "We're having trouble loading your hunt. Please try again in a few minutes.";
 
 async function apiRequest(path, options = {}) {
   const url = `${getApiBaseUrl()}${path}`;
@@ -875,7 +884,8 @@ async function resetDefaultSpots() {
       renderCurrentCluePreview();
     }
   } catch (err) {
-    showMappingToast(`Could not reach backend API: ${err.message}`);
+    console.error('Could not reset the hunt', err);
+    showMappingToast(SERVICE_TROUBLE_MESSAGE);
   }
 }
 
@@ -1040,7 +1050,7 @@ function renderSpotsList() {
   if (!list) return;
 
   if (!huntClues.length) {
-    list.innerHTML = `<div style="padding: 20px; color: #64748b;">Connecting to backend API...</div>`;
+    list.innerHTML = `<div style="padding: 20px; color: #64748b;">Loading your hunt...</div>`;
     return;
   }
 
@@ -1539,6 +1549,26 @@ async function fetchStep2Chunk(targetTheme, targetMode, targetClueNum) {
   return data;
 }
 
+function getDuplicateSpotNames(clues) {
+  const seen = new Map();
+  const duplicates = [];
+  const dupKeys = new Set();
+  for (const c of clues) {
+    const raw = String((c && c.location) || '').replace(/\s+/g, ' ').trim();
+    if (!raw) continue;
+    const key = raw.toLowerCase();
+    if (seen.has(key)) {
+      if (!dupKeys.has(key)) {
+        dupKeys.add(key);
+        duplicates.push(seen.get(key));
+      }
+    } else {
+      seen.set(key, raw);
+    }
+  }
+  return duplicates;
+}
+
 async function proceedToStep2() {
   if (canonicalizeNonStaticLocations()) {
     invalidateAllContentCaches();
@@ -1555,6 +1585,14 @@ async function proceedToStep2() {
     const firstInput = document.getElementById('spot-input-0');
     if (firstInput) firstInput.focus();
     return;
+  }
+
+  const duplicateSpots = getDuplicateSpotNames(validClues);
+  if (duplicateSpots.length > 0) {
+    const proceed = confirm(
+      `Duplicate hiding spot${duplicateSpots.length > 1 ? 's' : ''} found: ${duplicateSpots.join(', ')}.\n\nPlayers may find multiple clues at the same spot and skip a step. Click Cancel to edit, or OK to continue anyway.`
+    );
+    if (!proceed) return;
   }
 
   huntClues.forEach(c => {
@@ -1579,7 +1617,8 @@ async function proceedToStep2() {
       mergeBackendCluesPreservingFocused(data.clues, -1);
       storeStep2BatchPreviews(targetTheme, targetMode, data.previews);
     } catch (err) {
-      showMappingToast(`Backend API error: ${err.message}`);
+      console.error('Could not load the preview', err);
+      showMappingToast(SERVICE_TROUBLE_MESSAGE);
     }
   }
 
@@ -1992,8 +2031,9 @@ async function renderCurrentCluePreview() {
     if (reqId !== previewRequestSeq) return;
     cancelStep2PreviewLoad();
     root.innerHTML = `
-      <div style="display:flex; align-items:center; justify-content:center; height:100%; padding:32px; text-align:center; color:#64748b; font-family:Roboto, sans-serif;">
-        Unable to load card preview from API.<br>${escapeHtml(err.message)}
+      <div role="alert" style="display:flex; flex-direction:column; gap:16px; align-items:center; justify-content:center; height:100%; padding:32px; text-align:center; color:#475569; font-family:Roboto, sans-serif;">
+        <span>${SERVICE_TROUBLE_MESSAGE}</span>
+        <button type="button" class="loading-overlay-btn primary" onclick="renderCurrentCluePreview()">Try again</button>
       </div>
     `;
   }
@@ -2058,11 +2098,11 @@ function setOverlaySlowNotice(prefix) {
   }
 }
 
-function setOverlayPausedState(prefix, actionsHtml) {
+function setOverlayPausedState(prefix, actionsHtml, customSubtext) {
   const { titleEl, subEl, actionsEl, overlay } = getOverlayEls(prefix);
   if (titleEl) titleEl.textContent = 'Waiting on slow connection';
   if (subEl) {
-    subEl.textContent = OVERLAY_TIMEOUT_SUBTEXT;
+    subEl.textContent = customSubtext || OVERLAY_TIMEOUT_SUBTEXT;
     subEl.style.display = '';
   }
   if (actionsEl) {
@@ -2141,17 +2181,19 @@ function areFontsReadyNow() {
 }
 
 async function waitForFontsReady(timeoutMs = FONT_READY_TIMEOUT_MS) {
-  if (typeof document === 'undefined' || !document.fonts || !document.fonts.ready) return;
-  if (document.fonts.status === 'loaded') return;
+  if (typeof document === 'undefined' || !document.fonts || !document.fonts.ready) return true;
+  if (document.fonts.status === 'loaded') return true;
   let timer = null;
+  let failedOrTimedOut = false;
   try {
-    await Promise.race([
-      document.fonts.ready.catch(() => {}),
-      new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })
+    failedOrTimedOut = await Promise.race([
+      document.fonts.ready.then(() => document.fonts.status !== 'loaded').catch(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(true), timeoutMs); })
     ]);
   } finally {
     if (timer) clearTimeout(timer);
   }
+  return !failedOrTimedOut && document.fonts.status === 'loaded';
 }
 
 function areContainerImagesReady(containerEl) {
@@ -2334,6 +2376,7 @@ function hideStep2PreviewOverlay() {
 function cancelStep2PreviewLoad() {
   cancelImageLoadRun(Step2LoadState);
   hideStep2PreviewOverlay();
+  setPreloadPausedForStep2(false);
 }
 
 function startStep2PreviewImageCheck(forceRetryBroken = false) {
@@ -2345,6 +2388,7 @@ function startStep2PreviewImageCheck(forceRetryBroken = false) {
 
   let settled = false;
   resetOverlayLoadingState('step2', 'cancelStep2PreviewLoad', 'Preparing graphics...');
+  setPreloadPausedForStep2(true);
 
   const myRunId = trackContainerImages(paper, Step2LoadState, {
     forceRetryBroken,
@@ -2354,11 +2398,13 @@ function startStep2PreviewImageCheck(forceRetryBroken = false) {
 
       if (status === 'ready') {
         settled = true;
+        setPreloadPausedForStep2(false);
         if (Step2LoadState.revealTimer) { clearTimeout(Step2LoadState.revealTimer); Step2LoadState.revealTimer = null; }
         if (Step2LoadState.slowTimer) { clearTimeout(Step2LoadState.slowTimer); Step2LoadState.slowTimer = null; }
         hideStep2PreviewOverlay();
       } else if (status === 'error') {
         settled = true;
+        setPreloadPausedForStep2(false);
         if (Step2LoadState.revealTimer) { clearTimeout(Step2LoadState.revealTimer); Step2LoadState.revealTimer = null; }
         if (Step2LoadState.slowTimer) { clearTimeout(Step2LoadState.slowTimer); Step2LoadState.slowTimer = null; }
         setOverlayPausedState('step2', `
@@ -2680,6 +2726,25 @@ let _preloadQueueRunId = 0;
 let _activePreloadThemeId = null;
 let _preloadInFlight = 0;
 let _activePreloadPump = null;
+let _isStep2CardLoading = false;
+
+function setPreloadPausedForStep2(paused) {
+  _isStep2CardLoading = !!paused;
+  if (!_isStep2CardLoading && typeof _activePreloadPump === 'function') {
+    _activePreloadPump();
+  }
+}
+
+function isDeferredPreloadUrl(url) {
+  const s = String(url || '').toLowerCase();
+  return s.includes('/happyeaster/')
+    || s.includes('/clue16/')
+    || s.includes('/clue27/')
+    || s.includes('/clue28/')
+    || s.includes('/clue32/')
+    || s.includes('/clue20/')
+    || s.includes('/theme 4/border ');
+}
 
 function preloadThemeAssets(themeId = (typeof AppState !== 'undefined' && AppState.selectedTheme) ? AppState.selectedTheme : 1) {
   if (_preloadedThemeSet.has(themeId)) return;
@@ -2739,13 +2804,16 @@ function preloadThemeAssets(themeId = (typeof AppState !== 'undefined' && AppSta
     for (let i = 1; i <= 12; i++) urls.push(`${base}assets/theme 4/border ${i}.png`);
   }
 
-  const pendingUrls = [];
+  const normalUrls = [];
+  const deferredUrls = [];
   const seenInBatch = new Set();
   urls.forEach(url => {
     if (_preloadedAssetUrls.has(url) || seenInBatch.has(url)) return;
     seenInBatch.add(url);
-    pendingUrls.push(url);
+    if (isDeferredPreloadUrl(url)) deferredUrls.push(url);
+    else normalUrls.push(url);
   });
+  const pendingUrls = normalUrls.concat(deferredUrls);
 
   if (pendingUrls.length === 0) {
     _preloadedThemeSet.add(themeId);
@@ -2757,8 +2825,8 @@ function preloadThemeAssets(themeId = (typeof AppState !== 'undefined' && AppSta
   let nextIdx = 0;
 
   const pump = () => {
-    if (myQueueId !== _preloadQueueRunId) return;
-    while (_preloadInFlight < PRELOAD_CONCURRENCY && nextIdx < pendingUrls.length) {
+    if (myQueueId !== _preloadQueueRunId || _isStep2CardLoading) return;
+    while (!_isStep2CardLoading && _preloadInFlight < PRELOAD_CONCURRENCY && nextIdx < pendingUrls.length) {
       const url = pendingUrls[nextIdx++];
       if (_preloadedAssetUrls.has(url)) continue;
       _preloadedAssetUrls.add(url);
@@ -2932,10 +3000,23 @@ function openStep3PrintLoadingOverlay(forceRetryBroken = false) {
           if (titleEl) titleEl.textContent = needFonts ? 'Loading fonts...' : 'Preparing print preview...';
           const targetVer = currentPrintRootVersion;
           Promise.all([
-            needFonts ? waitForFontsReady() : Promise.resolve(),
-            needSafariPaint ? waitForSafariPrintPaint(root, targetVer) : Promise.resolve()
-          ]).then(() => {
+            needFonts ? waitForFontsReady() : Promise.resolve(true),
+            needSafariPaint ? waitForSafariPrintPaint(root, targetVer) : Promise.resolve(true)
+          ]).then(([fontsOk, safariOk]) => {
             if (runId !== Step3PrintState.runId || !Step3PrintState.isOverlayOpen) return;
+            if (!fontsOk || !safariOk) {
+              const subText = (!fontsOk && !safariOk)
+                ? 'Fonts and some print graphics are still finishing loading. Tap Try Again, or Continue Anyway to print now.'
+                : (!fontsOk
+                  ? 'Fonts are still loading on a slow connection. Tap Try Again, or Continue Anyway to print now.'
+                  : 'Some print graphics could not finish preparing in Safari. Tap Try Again, or Continue Anyway to print now.');
+              setOverlayPausedState('step3', `
+                <button type="button" class="loading-overlay-btn primary" onclick="retryStep3PrintOverlay()">Try Again</button>
+                <button type="button" class="loading-overlay-btn" onclick="continueAnywayPrintOverlay()">Continue Anyway</button>
+                <button type="button" class="loading-overlay-btn" onclick="cancelStep3PrintOverlay()">Close</button>
+              `, subText);
+              return;
+            }
             finishStep3OverlayAndPrint(runId);
           });
         }
@@ -3151,13 +3232,13 @@ async function initializeHuntApp() {
     const list = document.getElementById('spots-list');
     if (list) {
       list.innerHTML = `
-        <div style="padding: 20px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; color: #9a3412;">
-          <strong>Backend API offline.</strong><br>
-          Start the Cloudflare Worker locally (<code>cd v2/backend && npm run dev</code>) or update <code>API_BASE_URL</code> in <code>v2/frontend/config.js</code>.
+        <div role="alert" style="grid-column: 1 / -1; height: max-content; padding: 20px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; color: #9a3412;">
+          <p style="margin: 0 0 14px;">${SERVICE_TROUBLE_MESSAGE}</p>
+          <button type="button" class="loading-overlay-btn primary" onclick="initializeHuntApp()">Try again</button>
         </div>
       `;
     }
-    showMappingToast(`Could not connect to backend API (${err.message})`);
+    console.error('Could not load the hunt', err);
   }
 }
 
