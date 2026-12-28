@@ -649,27 +649,29 @@
       ? (getActiveHuntClues()[currentPreviewClue - 1] || huntClues[currentPreviewClue - 1] || DEFAULT_HUNT_CLUES[currentPreviewClue - 1])
       : (typeof slotIndex === 'number' ? huntClues[slotIndex] : null);
     const puzzleId = targetItem ? targetItem.puzzleId : (isStep2 ? currentPreviewClue : null);
-    if (puzzleId === 6 || puzzleId === 20) {
-      if (hasAnyDuplicateLetter(nextVal)) {
-        e.preventDefault();
-        const puzzleLabel = puzzleId === 6 ? 'Missing Letters' : 'Egg Count Wheel';
-        if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'No repeated letters', 1800, true);
-        else showMappingToast(`${puzzleLabel} does not allow repeated letters.`);
-        return;
+    if (!IS_EASTER || isStep2) {
+      if (puzzleId === 6 || puzzleId === 20) {
+        if (hasAnyDuplicateLetter(nextVal)) {
+          e.preventDefault();
+          const puzzleLabel = puzzleId === 6 ? 'Missing Letters' : 'Egg Count Wheel';
+          if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'No repeated letters', 1800, true);
+          else showMappingToast(`${puzzleLabel} does not allow repeated letters.`);
+          return;
+        }
       }
-    }
-    if (puzzleId === 21) {
-      if (hasConsecutiveDuplicateLetters(nextVal)) {
-        e.preventDefault();
-        if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'Double letters not allowed', 1800, true);
-        else showMappingToast('Arrow Grid does not allow consecutive double letters.');
-        return;
-      }
-      if (getUniqueLetterCount(nextVal) > 9) {
-        e.preventDefault();
-        if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'Max 9 unique letters', 1800, true);
-        else showMappingToast('Arrow Grid supports at most 9 unique letters.');
-        return;
+      if (puzzleId === 21) {
+        if (hasConsecutiveDuplicateLetters(nextVal)) {
+          e.preventDefault();
+          if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'Double letters not allowed', 1800, true);
+          else showMappingToast('Arrow Grid does not allow consecutive double letters.');
+          return;
+        }
+        if (getUniqueLetterCount(nextVal) > 9) {
+          e.preventDefault();
+          if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'Max 9 unique letters', 1800, true);
+          else showMappingToast('Arrow Grid supports at most 9 unique letters.');
+          return;
+        }
       }
     }
   }
