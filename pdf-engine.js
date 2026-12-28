@@ -128,7 +128,7 @@
     try { canvas.width = 0; canvas.height = 0; } catch (_) {}
   }
 
-  async function canvasToJpegBytes(canvas, quality = 1.0) {
+  async function canvasToJpegBytes(canvas, quality = 0.95) {
     if (typeof canvas.toBlob === 'function') {
       const blob = await new Promise((resolve, reject) => {
         canvas.toBlob((b) => {
