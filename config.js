@@ -9,7 +9,7 @@
   global.APP_CONFIG = {
     API_BASE_URL: useLocal
       ? 'http://127.0.0.1:8787'
-      : 'https://easter-scavenger-hunt-api.friendlyfeud.workers.dev',
+      : 'https://easter-scavenger-hunt-api.puzzlehunt.workers.dev',
     ASSET_BASE_URL: '',
     EDITION: global.HUNT_EDITION === 'easter' ? 'easter' : 'standard'
   };
