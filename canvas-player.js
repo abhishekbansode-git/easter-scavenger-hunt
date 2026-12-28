@@ -1,0 +1,636 @@
+/**
+ * Thin Pure-Canvas Display-List Player (v2 Frontend).
+ * Contains ZERO cipher math, ZERO mapping solver logic, ZERO theme rules, and ZERO layout IP.
+ * Replays compact JSON Canvas display lists emitted by the private Cloudflare Worker at any DPI.
+ */
+(function (global) {
+  'use strict';
+
+  const PX_W = 2480;
+  const PX_H = 3508;
+  const CARD_W = 480;
+  const CARD_H = 480 * (PX_H / PX_W);
+  const MAX_BORDER_CACHE = 4;
+
+  const imageCache = new Map();
+  const tintedMazeCache = new Map();
+  let fontsPromise = null;
+
+  function resolveAssetUrl(src) {
+    const s = String(src || '');
+    if (!s || /^data:|^blob:|^https?:\/\//i.test(s)) return s;
+    const base = (global.APP_CONFIG && global.APP_CONFIG.ASSET_BASE_URL) ? String(global.APP_CONFIG.ASSET_BASE_URL) : '';
+    return base ? (base.replace(/\/+$/, '') + '/' + s.replace(/^\/+/, '')) : s;
+  }
+
+  function isFullBleedBorderUrl(src) {
+    const s = String(src || '');
+    return s.includes('theme 1/border/') || s.includes('theme 3/border.png') || s.includes('theme 4/border ');
+  }
+
+  function evictInactiveThemeBorders(activeThemeId) {
+    const keep = parseInt(activeThemeId, 10) || 1;
+    for (const key of Array.from(imageCache.keys())) {
+      if (!isFullBleedBorderUrl(key)) continue;
+      const isT1 = key.includes('theme 1/border/');
+      const isT3 = key.includes('theme 3/border.png');
+      const isT4 = key.includes('theme 4/border ');
+      if ((keep === 1 && !isT1) || (keep === 3 && !isT3) || (keep === 4 && !isT4) || keep === 2) {
+        imageCache.delete(key);
+      }
+    }
+  }
+
+  function capBorderCache() {
+    const borders = Array.from(imageCache.keys()).filter(isFullBleedBorderUrl);
+    while (borders.length > MAX_BORDER_CACHE) {
+      imageCache.delete(borders.shift());
+    }
+  }
+
+  function loadImage(src) {
+    const url = resolveAssetUrl(src);
+    if (!url) return Promise.reject(new Error('Missing image src'));
+    if (imageCache.has(src)) {
+      const existing = imageCache.get(src);
+      imageCache.delete(src);
+      imageCache.set(src, existing);
+      return existing;
+    }
+    const p = new Promise((resolve, reject) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        imageCache.delete(src);
+        reject(new Error(`Failed to load image: ${src}`));
+      };
+      img.src = url;
+    });
+    imageCache.set(src, p);
+    if (isFullBleedBorderUrl(src)) capBorderCache();
+    return p;
+  }
+
+  async function preloadAssets(list, concurrency = 6) {
+    const unique = [...new Set((Array.isArray(list) ? list : []).filter(Boolean))];
+    let i = 0;
+    const worker = async () => {
+      while (i < unique.length) {
+        const src = unique[i++];
+        try { await loadImage(src); } catch (_) {}
+      }
+    };
+    const count = Math.min(concurrency, unique.length);
+    await Promise.all(Array.from({ length: count }, worker));
+  }
+
+  async function loadAllFonts() {
+    if (fontsPromise) return fontsPromise;
+    fontsPromise = (async () => {
+      if (!document.fonts || typeof document.fonts.load !== 'function') return;
+      const specs = [
+        "400 32px 'Franklin Gothic Medium'",
+        "700 32px 'Franklin Gothic Medium'",
+        "400 32px 'Baskerville BT Roman'",
+        "600 32px 'Baskerville BT Roman'",
+        "700 32px 'Baskerville BT Roman'",
+        "400 24px 'Roboto'",
+        "500 24px 'Roboto'",
+        "600 24px 'Roboto'",
+        "700 24px 'Roboto'",
+        "800 24px 'Roboto'",
+        "900 24px 'Roboto'",
+        "400 32px 'Great Vibes'",
+        "400 24px 'Nunito'",
+        "700 24px 'Nunito'",
+        "400 32px 'Comic Helvetic'",
+        "700 32px 'Comic Helvetic'",
+        "400 64px 'Candy Christmas'"
+      ];
+      await Promise.allSettled(specs.map(s => document.fonts.load(s)));
+      try { await document.fonts.ready; } catch (_) {}
+    })();
+    return fontsPromise;
+  }
+
+  async function getTintedMazeCanvas(key) {
+    const k = key === 'warm' ? 'warm' : 'grey';
+    if (tintedMazeCache.has(k)) return tintedMazeCache.get(k);
+    const img = await loadImage('assets/graphics/clue7.svg');
+    const c = document.createElement('canvas');
+    c.width = PX_W;
+    c.height = PX_H;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, PX_W, PX_H);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = k === 'warm' ? 'rgb(162, 85, 12)' : 'rgb(88, 88, 88)';
+    ctx.fillRect(0, 0, PX_W, PX_H);
+    ctx.globalCompositeOperation = 'source-over';
+    tintedMazeCache.set(k, c);
+    return c;
+  }
+
+  // Safari 15-safe rounded rectangles using quadraticCurveTo (zero ctx.roundRect)
+  function traceRoundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function fillRoundRect(ctx, x, y, w, h, r) {
+    traceRoundRect(ctx, x, y, w, h, r);
+    ctx.fill();
+  }
+
+  function strokeRoundRectInset(ctx, x, y, w, h, r, lw) {
+    const half = lw / 2;
+    ctx.lineWidth = lw;
+    traceRoundRect(ctx, x + half, y + half, Math.max(0, w - lw), Math.max(0, h - lw), Math.max(0, r - half));
+    ctx.stroke();
+  }
+
+  function drawImgContain(ctx, img, cx, cy, boxW, boxH) {
+    const natW = img.naturalWidth || img.width || 1;
+    const natH = img.naturalHeight || img.height || 1;
+    const s = Math.min(boxW / natW, boxH / natH);
+    const dw = natW * s;
+    const dh = natH * s;
+    ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+  }
+
+  function measureTrackedWidth(ctx, text, tracking) {
+    if (!text) return 0;
+    const chars = Array.from(String(text));
+    let w = 0;
+    for (let i = 0; i < chars.length; i++) {
+      w += ctx.measureText(chars[i]).width;
+      if (i < chars.length - 1) w += tracking;
+    }
+    return w;
+  }
+
+  function drawTrackedText(ctx, text, x, y, tracking, align = 'center') {
+    const chars = Array.from(String(text || ''));
+    if (!chars.length) return;
+    const totalW = measureTrackedWidth(ctx, text, tracking);
+    let curX = x;
+    if (align === 'center') curX = x - totalW / 2;
+    else if (align === 'right') curX = x - totalW;
+    ctx.save();
+    ctx.textAlign = 'left';
+    for (let i = 0; i < chars.length; i++) {
+      ctx.fillText(chars[i], curX, y);
+      curX += ctx.measureText(chars[i]).width + tracking;
+    }
+    ctx.restore();
+  }
+
+  function wrapLines(ctx, text, maxWidth) {
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(next).width <= maxWidth) cur = next;
+      else { if (cur) lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+
+  function execFlexRow(ctx, items, cardW, gap, y, imgMap) {
+    if (!Array.isArray(items) || !items.length) return;
+    const first = items[0];
+    if (first.t === 'mirrorChar') {
+      ctx.save();
+      ctx.font = first.font;
+      const ws = items.map(it => ctx.measureText(it.ch).width);
+      const totalW = ws.reduce((a, b) => a + b, 0) + Math.max(0, items.length - 1) * gap;
+      let cx = (cardW - totalW) / 2;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      items.forEach((it, i) => {
+        const w = ws[i];
+        ctx.save();
+        ctx.translate(cx + w / 2, y);
+        ctx.scale(-1, 1);
+        ctx.fillStyle = it.col;
+        ctx.fillText(it.ch, 0, 1);
+        ctx.restore();
+        cx += w + gap;
+      });
+      ctx.restore();
+    } else if (first.t === 'decCol') {
+      ctx.save();
+      ctx.font = first.lFont;
+      const colWs = items.map(it => Math.max(it.minW || 16, ctx.measureText(it.letter).width));
+      const totalW = colWs.reduce((a, b) => a + b, 0) + Math.max(0, items.length - 1) * gap;
+      let dx = (cardW - totalW) / 2;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      items.forEach((it, i) => {
+        const cx = dx + colWs[i] / 2;
+        ctx.font = it.lFont;
+        ctx.fillStyle = it.lCol;
+        ctx.fillText(it.letter, cx, y);
+        ctx.font = it.nFont;
+        ctx.fillStyle = it.nCol;
+        ctx.fillText(it.num, cx, y + 24 + 4);
+        dx += colWs[i] + gap;
+      });
+      ctx.restore();
+    } else if (first.t === 'c24Eq') {
+      const lImg = imgMap.get(first.lImg);
+      const rImg = imgMap.get(first.rImg);
+      if (!lImg || !rImg) return;
+      ctx.save();
+      ctx.font = first.opFont;
+      const opW = ctx.measureText(first.op).width;
+      const pairW = first.lw + first.charGap + opW + first.charGap + first.rw;
+      const px = first.ex + (first.boxW - pairW) / 2;
+      ctx.save();
+      ctx.translate(px + first.lw / 2, first.ry + first.charH / 2);
+      ctx.scale(-1, 1);
+      ctx.drawImage(lImg, -first.lw / 2, -first.charH / 2, first.lw, first.charH);
+      ctx.restore();
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(first.op, px + first.lw + first.charGap + opW / 2, first.ry + first.charH / 2 + 0.5);
+      ctx.drawImage(rImg, px + first.lw + first.charGap + opW + first.charGap, first.ry, first.rw, first.charH);
+      ctx.restore();
+    } else if (first.t === 'c25Char') {
+      ctx.save();
+      ctx.font = first.font;
+      const ws = items.map(it => ctx.measureText(it.ch).width);
+      const totalW = ws.reduce((a, b) => a + b, 0) + items.length * gap;
+      let x = (cardW - totalW) / 2;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1.35;
+      items.forEach((it, i) => {
+        const cx = x + gap / 2 + ws[i] / 2;
+        ctx.strokeStyle = it.col;
+        ctx.strokeText(it.ch, cx, y);
+        ctx.fillStyle = it.col;
+        ctx.fillText(it.ch, cx, y);
+        x += ws[i] + gap;
+      });
+      ctx.restore();
+    } else if (first.t === 'c31Lbl') {
+      const iconImg = imgMap.get(first.img);
+      ctx.save();
+      ctx.font = first.font;
+      const numW = ctx.measureText(first.text).width;
+      const lblX = first.ax + (first.boxW - (first.iconS + numW)) / 2;
+      if (iconImg) drawImgContain(ctx, iconImg, lblX + first.iconS / 2, first.ay + 5 + first.iconS / 2, first.iconS, first.iconS);
+      ctx.fillStyle = first.col;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(first.text, lblX + first.iconS, first.ay + 5 + first.iconS / 2 + 1);
+      ctx.restore();
+    } else if (first.t === 'c32Row') {
+      ctx.save();
+      let x = first.startX;
+      for (const s of first.slots) {
+        ctx.font = `${s.fw || 400} 29px ${first.fontFam}`;
+        const w = s.isBlank ? 37 : ctx.measureText(s.ch).width;
+        if (s.isBlank) {
+          if (first.isAnswer) {
+            ctx.font = `700 29px ${first.ansFontFam || first.fontFam}`;
+            ctx.fillStyle = '#16a34a';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(s.val, x + w / 2, first.topY + 29 - 4);
+          }
+          ctx.fillStyle = first.textColor;
+          fillRoundRect(ctx, x, first.topY + 29, 37, 2, 1);
+          ctx.font = `400 21px ${first.fontFam}`;
+          ctx.fillStyle = first.textColor;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(String(s.num), x + w / 2, first.topY + 36);
+        } else {
+          ctx.fillStyle = first.textColor;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(s.ch, x, first.topY + 29 + 7);
+        }
+        x += w + 4;
+      }
+      ctx.restore();
+    } else if (first.t === 'c8Tbl') {
+      const { items: tblItems, topY, ROW_H, ROW_GAP, KEY_BOX_W, KEY_BOX_PAD_Y, COL_GAP, DASH_W, SLOT_GAP, isAnswer, fontFam } = first;
+      ctx.save();
+      ctx.font = `700 18px ${fontFam}`;
+      let maxScrambleW = 0;
+      let maxSolW = KEY_BOX_W;
+      tblItems.forEach(it => {
+        const sw = measureTrackedWidth(ctx, it.jumble, 4);
+        if (sw > maxScrambleW) maxScrambleW = sw;
+        const remCount = Math.max(0, it.word.length - 1);
+        const solW = KEY_BOX_W + (remCount > 0 ? remCount * (SLOT_GAP + DASH_W) : 0);
+        if (solW > maxSolW) maxSolW = solW;
+      });
+      const totalW = maxScrambleW + COL_GAP + maxSolW;
+      const sc = totalW > 380 ? 380 / totalW : 1;
+      const rowH = ROW_H * sc, rowGap = ROW_GAP * sc, keyBoxW = KEY_BOX_W * sc;
+      const keyPadY = KEY_BOX_PAD_Y * sc, colGap = COL_GAP * sc, dashW = DASH_W * sc, slotGap = SLOT_GAP * sc;
+      const fs = Math.max(12, Math.round(18 * sc * 10) / 10);
+      const tracking = 4 * sc;
+      const fittedW = totalW * sc;
+      const scrambleX = (cardW - fittedW) / 2;
+      const solX = scrambleX + maxScrambleW * sc + colGap;
+      const totalBoxH = tblItems.length * rowH + Math.max(0, tblItems.length - 1) * rowGap + keyPadY * 2;
+      ctx.strokeStyle = '#2c1810';
+      strokeRoundRectInset(ctx, solX, topY - keyPadY, keyBoxW, totalBoxH, 2, 1);
+      tblItems.forEach((it, rIdx) => {
+        const ry = topY + rIdx * (rowH + rowGap);
+        ctx.font = `700 ${fs}px ${fontFam}`;
+        ctx.fillStyle = '#2c1810';
+        ctx.textBaseline = 'bottom';
+        drawTrackedText(ctx, it.jumble, scrambleX, ry + rowH - 2, tracking, 'left');
+        const wordChars = it.word.split('');
+        wordChars.forEach((ch, cIdx) => {
+          const slotCenterX = cIdx === 0
+            ? solX + keyBoxW / 2
+            : solX + keyBoxW + slotGap + (cIdx - 1) * (dashW + slotGap) + dashW / 2;
+          const dashX = slotCenterX - dashW / 2;
+          const dashY = ry + rowH - 4;
+          ctx.fillStyle = '#2c1810';
+          ctx.fillRect(dashX, dashY, dashW, 2);
+          if (isAnswer) {
+            ctx.font = `700 ${fs}px ${fontFam}`;
+            ctx.fillStyle = '#16a34a';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(ch, slotCenterX, dashY - 4);
+          }
+        });
+      });
+      ctx.restore();
+    }
+  }
+
+  function execOps(ctx, ops, imgMap, mazeMap, subMap) {
+    for (const op of ops) {
+      switch (op[0]) {
+        case 'prop': ctx[op[1]] = op[2]; break;
+        case 'save': ctx.save(); break;
+        case 'restore': ctx.restore(); break;
+        case 'stf': ctx.setTransform(op[1], op[2], op[3], op[4], op[5], op[6]); break;
+        case 'tr': ctx.translate(op[1], op[2]); break;
+        case 'sc': ctx.scale(op[1], op[2]); break;
+        case 'rot': ctx.rotate(op[1]); break;
+        case 'bp': ctx.beginPath(); break;
+        case 'cp': ctx.closePath(); break;
+        case 'mt': ctx.moveTo(op[1], op[2]); break;
+        case 'lt': ctx.lineTo(op[1], op[2]); break;
+        case 'qct': ctx.quadraticCurveTo(op[1], op[2], op[3], op[4]); break;
+        case 'arc': ctx.arc(op[1], op[2], op[3], op[4], op[5], !!op[6]); break;
+        case 'rect': ctx.rect(op[1], op[2], op[3], op[4]); break;
+        case 'fill': ctx.fill(); break;
+        case 'stroke': ctx.stroke(); break;
+        case 'fillP': ctx.fill(new Path2D(op[1])); break;
+        case 'strokeP': ctx.stroke(new Path2D(op[1])); break;
+        case 'fr': ctx.fillRect(op[1], op[2], op[3], op[4]); break;
+        case 'sr': ctx.strokeRect(op[1], op[2], op[3], op[4]); break;
+        case 'cr': ctx.clearRect(op[1], op[2], op[3], op[4]); break;
+        case 'dash': ctx.setLineDash(op[1] || []); break;
+        case 'ft': ctx.fillText(op[1], op[2], op[3]); break;
+        case 'stxt': ctx.strokeText(op[1], op[2], op[3]); break;
+        case 'dImg': {
+          const img = imgMap.get(op[1]);
+          if (img) ctx.drawImage(img, ...op.slice(2));
+          break;
+        }
+        case 'dMaze': {
+          const maze = mazeMap.get(op[1]);
+          if (maze) ctx.drawImage(maze, ...op.slice(2));
+          break;
+        }
+        case 'dSub': {
+          const sub = subMap.get(op[1]);
+          if (sub) ctx.drawImage(sub, ...op.slice(2));
+          break;
+        }
+        case 'tt': drawTrackedText(ctx, op[1], op[2], op[3], op[4], op[5]); break;
+        case 'wt': {
+          const lines = wrapLines(ctx, op[1], op[4]);
+          lines.forEach((line, idx) => ctx.fillText(line, op[2], op[3] + idx * op[5]));
+          break;
+        }
+        case 'ht': {
+          const [, segments, cardW, titleMidY, tracking, shift] = op;
+          let totalW = 0;
+          const glyphs = [];
+          for (const seg of segments) {
+            ctx.font = seg.font;
+            if (seg.pad) totalW += seg.pad;
+            for (const ch of Array.from(seg.text)) {
+              const w = ctx.measureText(ch).width;
+              glyphs.push({ ch, font: seg.font, w, pad: seg.pad || 0 });
+              totalW += w + tracking;
+            }
+            if (seg.pad) totalW += seg.pad;
+          }
+          if (glyphs.length > 0) totalW -= tracking;
+          let curX = (cardW - totalW) / 2 - shift;
+          for (const g of glyphs) {
+            ctx.font = g.font;
+            if (g.pad) curX += g.pad;
+            ctx.fillText(g.ch, curX, titleMidY);
+            curX += g.w + g.pad + tracking;
+          }
+          break;
+        }
+        case 'hor': {
+          const [, rows, startXArg, colW, listTop, linePx, rowGap, , isTwoCol, cardW] = op;
+          let startX = startXArg;
+          if (!isTwoCol || startX === null) {
+            let maxRowW = 0;
+            for (const r of rows) maxRowW = Math.max(maxRowW, ctx.measureText(r.label + ' ' + r.val).width);
+            startX = (cardW - Math.min(colW, maxRowW)) / 2;
+          }
+          let y = listTop;
+          for (const row of rows) {
+            const labelW = ctx.measureText(row.label).width + 4;
+            ctx.fillText(row.label, startX, y);
+            const valLines = wrapLines(ctx, row.val, Math.max(20, colW - labelW));
+            valLines.forEach((vl, vi) => ctx.fillText(vl, startX + labelW, y + vi * linePx));
+            y += Math.max(1, valLines.length) * linePx + rowGap;
+          }
+          break;
+        }
+        case 'het': {
+          const [, titleChars, letterColors, tracking, spaceW, cardW, y] = op;
+          const widths = titleChars.map(ch => (ch === ' ' ? spaceW : ctx.measureText(ch).width));
+          const totalW = widths.reduce((a, b) => a + b, 0) + (widths.length - 1) * tracking;
+          let curX = (cardW - totalW) / 2;
+          ctx.textAlign = 'left';
+          titleChars.forEach((ch, idx) => {
+            if (ch !== ' ') {
+              ctx.fillStyle = letterColors[idx % letterColors.length];
+              ctx.fillText(ch, curX, y);
+            }
+            curX += widths[idx] + tracking;
+          });
+          break;
+        }
+        case 'flexRow': execFlexRow(ctx, op[1], op[2], op[3], op[4], imgMap); break;
+      }
+    }
+  }
+
+  async function prepareCardResources(card) {
+    const imgMap = new Map();
+    const mazeMap = new Map();
+    const mazeKeys = new Set();
+    const scanOps = (opList) => {
+      for (const op of opList) {
+        if (op[0] === 'dMaze') mazeKeys.add(op[1]);
+      }
+    };
+    if (Array.isArray(card.subs)) card.subs.forEach(sc => scanOps(sc.ops || []));
+    scanOps(card.ops || []);
+
+    const assets = Array.isArray(card.assets) ? card.assets : [];
+    await Promise.all([
+      ...assets.map(async src => {
+        try { imgMap.set(src, await loadImage(src)); } catch (_) {}
+      }),
+      ...[...mazeKeys].map(async key => {
+        try { mazeMap.set(key, await getTintedMazeCanvas(key)); } catch (_) {}
+      })
+    ]);
+    return { imgMap, mazeMap };
+  }
+
+  async function playDisplayList(card, targetPxWidth = PX_W, targetCanvas = null) {
+    const outW = (typeof targetPxWidth === 'number' && targetPxWidth > 0) ? Math.round(targetPxWidth) : PX_W;
+    const outH = outW === PX_W ? PX_H : Math.round((outW * PX_H) / PX_W);
+    const canvas = targetCanvas || document.createElement('canvas');
+    if (canvas.width !== outW) canvas.width = outW;
+    if (canvas.height !== outH) canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, outW, outH);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, outW, outH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const { imgMap, mazeMap } = await prepareCardResources(card);
+    const subMap = new Map();
+    try {
+      if (Array.isArray(card.subs)) {
+        for (const sc of card.subs) {
+          const subCanvas = document.createElement('canvas');
+          subCanvas.width = sc.w;
+          subCanvas.height = sc.h;
+          const sctx = subCanvas.getContext('2d');
+          sctx.imageSmoothingEnabled = true;
+          sctx.imageSmoothingQuality = 'high';
+          execOps(sctx, sc.ops || [], imgMap, mazeMap, subMap);
+          subMap.set(sc.id, subCanvas);
+        }
+      }
+
+      // Scale uniformly from recorded base (2480x3508) to requested output resolution
+      ctx.save();
+      const baseW = card.w || PX_W;
+      const baseH = card.h || PX_H;
+      ctx.scale(outW / baseW, outH / baseH);
+      execOps(ctx, card.ops || [], imgMap, mazeMap, subMap);
+      ctx.restore();
+    } finally {
+      for (const sc of subMap.values()) {
+        sc.width = 0;
+        sc.height = 0;
+      }
+      subMap.clear();
+    }
+    return canvas;
+  }
+
+  async function generateDirectPdfFromDeck(deckPages, options = {}) {
+    const engine = global.DirectPdfEngine;
+    if (!engine) throw new Error('DirectPdfEngine failed to load.');
+
+    const layout = options.layout === 'landscape' ? 'landscape' : 'portrait';
+    const baseFilename = options.baseFilename || 'Easter-Hunt-A4';
+    const jpegQuality = typeof options.jpegQuality === 'number' ? options.jpegQuality : 1.0;
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+    const isCancelled = typeof options.isCancelled === 'function' ? options.isCancelled : () => false;
+
+    await loadAllFonts();
+    if (isCancelled()) return { cancelled: true, files: [] };
+
+    const outputSpec = engine.getPaperSpec('a4', layout);
+    const totalSheets = layout === 'landscape' ? Math.ceil(deckPages.length / 2) : deckPages.length;
+    const pageJpegs = [];
+    const yieldFrame = () => new Promise(r => setTimeout(r, 5));
+
+    let workA = null, workB = null, workSheet = null;
+    try {
+      for (let s = 0; s < totalSheets; s++) {
+        if (isCancelled()) return { cancelled: true, files: [] };
+        onProgress({ done: s, total: totalSheets, pct: Math.round((s / totalSheets) * 100), label: `Page ${s + 1} of ${totalSheets}` });
+        await yieldFrame();
+
+        if (layout === 'portrait') {
+          workA = await playDisplayList(deckPages[s], PX_W, workA);
+          if (isCancelled()) return { cancelled: true, files: [] };
+          const jpeg = await engine.canvasToJpegBytes(workA, jpegQuality);
+          pageJpegs.push({ jpeg, ptW: outputSpec.ptW, ptH: outputSpec.ptH });
+        } else {
+          const leftIdx = s * 2, rightIdx = leftIdx + 1;
+          workA = await playDisplayList(deckPages[leftIdx], PX_W, workA);
+          if (isCancelled()) return { cancelled: true, files: [] };
+          let rightReady = null;
+          if (rightIdx < deckPages.length) {
+            workB = await playDisplayList(deckPages[rightIdx], PX_W, workB);
+            if (isCancelled()) return { cancelled: true, files: [] };
+            rightReady = workB;
+          }
+          workSheet = engine.composeTwoUpSheet(workA, rightReady, outputSpec, workSheet);
+          const jpeg = await engine.canvasToJpegBytes(workSheet, jpegQuality);
+          pageJpegs.push({ jpeg, ptW: outputSpec.ptW, ptH: outputSpec.ptH });
+        }
+        onProgress({ done: s + 1, total: totalSheets, pct: Math.round(((s + 1) / totalSheets) * 100), label: `Page ${s + 1} of ${totalSheets}` });
+      }
+    } finally {
+      engine.releaseCanvas(workA);
+      engine.releaseCanvas(workB);
+      engine.releaseCanvas(workSheet);
+    }
+
+    if (isCancelled()) return { cancelled: true, files: [] };
+    const blob = engine.pdfFromJpegs(pageJpegs);
+    const filename = `${baseFilename}.pdf`;
+    engine.triggerBlobDownload(blob, filename);
+    return { cancelled: false, files: [{ filename, pages: pageJpegs.length, bytes: blob.size || 0 }], totalSheets };
+  }
+
+  global.CanvasPlayer = {
+    PX_W, PX_H, CARD_W, CARD_H,
+    loadAllFonts,
+    loadImage,
+    preloadAssets,
+    evictInactiveThemeBorders,
+    playDisplayList,
+    generateDirectPdfFromDeck
+  };
+})(window);
+
