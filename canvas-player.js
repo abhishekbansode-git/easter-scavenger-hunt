@@ -570,7 +570,7 @@
 
     const layout = options.layout === 'landscape' ? 'landscape' : 'portrait';
     const baseFilename = options.baseFilename || 'Easter-Hunt-A4';
-    const jpegQuality = typeof options.jpegQuality === 'number' ? options.jpegQuality : 1.0;
+    const jpegQuality = typeof options.jpegQuality === 'number' ? options.jpegQuality : 0.95;
     const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
     const isCancelled = typeof options.isCancelled === 'function' ? options.isCancelled : () => false;
 

@@ -1774,7 +1774,7 @@
       const result = await global.CanvasPlayer.generateDirectPdfFromDeck(deck.pages, {
         layout,
         baseFilename,
-        jpegQuality: 1.0,
+        jpegQuality: 0.95,
         isCancelled: () => Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId,
         onProgress: ({ pct, done, total, label }) => {
           if (Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId) return;
