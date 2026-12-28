@@ -28,8 +28,12 @@
   let step2CanvasTimer = null;
   let step2CanvasOverlayTimer = null;
   let step2ResUpgradeTimer = null;
+  let step2FetchController = null;
   let mapSyncTimer = null;
   let lastPreviewCard = null;
+  const MAX_PREVIEW_CACHE = 48;
+  const previewCardCache = new Map();
+  let lastDeckCache = { key: null, deck: null };
   let appResizeRafId = null;
   let exportWakeLock = null;
   const limitNoticeTimers = new Map();
@@ -61,16 +65,28 @@
 
   const API_TIMEOUT_MS = 15000;
 
-  async function fetchWithTimeout(url, options) {
+  async function fetchWithTimeout(url, options, externalSignal = null) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const onExternalAbort = () => { if (controller) controller.abort(); };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        if (controller) controller.abort();
+      } else if (controller) {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
     const timer = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : null;
     try {
       return await fetch(url, controller ? { ...options, signal: controller.signal } : options);
     } catch (err) {
-      if (err && err.name === 'AbortError') throw new Error('Request timed out. Please check your connection.');
+      if (err && err.name === 'AbortError') {
+        if (externalSignal && externalSignal.aborted) throw err;
+        throw new Error('Request timed out. Please check your connection.');
+      }
       throw err;
     } finally {
       if (timer) clearTimeout(timer);
+      if (externalSignal && controller) externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -81,15 +97,49 @@
     return data;
   }
 
-  async function apiPost(path, payload) {
+  async function apiPost(path, payload, externalSignal = null) {
     const res = await fetchWithTimeout(`${API_BASE}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify(payload)
-    });
+    }, externalSignal);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.error || `API request failed (${res.status})`);
     return data;
+  }
+
+  function buildCluesSignature() {
+    return huntClues.map(c => [
+      c.puzzleId || 0,
+      c.location || '',
+      c.disabled ? 1 : 0,
+      c.staticChecked === false ? 0 : 1,
+      c.selectedForHunt ? 1 : 0
+    ]);
+  }
+
+  function buildPreviewCacheKey(themeId, isAnswer, cardIndex) {
+    return JSON.stringify([EDITION, themeId, isAnswer ? 1 : 0, cardIndex, buildCluesSignature()]);
+  }
+
+  function getCachedPreviewCard(key) {
+    if (!previewCardCache.has(key)) return null;
+    const card = previewCardCache.get(key);
+    previewCardCache.delete(key);
+    previewCardCache.set(key, card);
+    return card;
+  }
+
+  function setCachedPreviewCard(key, card) {
+    if (previewCardCache.has(key)) previewCardCache.delete(key);
+    previewCardCache.set(key, card);
+    while (previewCardCache.size > MAX_PREVIEW_CACHE) {
+      previewCardCache.delete(previewCardCache.keys().next().value);
+    }
+  }
+
+  function buildDeckCacheKey(themeId, isAnswer) {
+    return JSON.stringify([EDITION, themeId, isAnswer ? 1 : 0, buildCluesSignature()]);
   }
 
   function getLocalStorageStateKey() {
@@ -348,6 +398,7 @@
   }
 
   async function syncMappingFromServer(focusedIndex = -1, rerenderIfNeeded = false) {
+    if (mapSyncTimer) { clearTimeout(mapSyncTimer); mapSyncTimer = null; }
     if (!huntClues.length) return;
     try {
       const res = await apiPost('/api/map', { edition: EDITION, clues: huntClues });
@@ -364,7 +415,7 @@
     mapSyncTimer = setTimeout(() => {
       mapSyncTimer = null;
       syncMappingFromServer(focusedIndex, true);
-    }, 180);
+    }, 500);
   }
 
   function formatSpotBadgeHtml(numOrDash, isActive) {
@@ -1540,6 +1591,7 @@
     if (step2CanvasTimer) { clearTimeout(step2CanvasTimer); step2CanvasTimer = null; }
     if (step2CanvasOverlayTimer) { clearTimeout(step2CanvasOverlayTimer); step2CanvasOverlayTimer = null; }
     if (step2ResUpgradeTimer) { clearTimeout(step2ResUpgradeTimer); step2ResUpgradeTimer = null; }
+    if (step2FetchController) { try { step2FetchController.abort(); } catch (_) {} step2FetchController = null; }
     hideStep2PreviewOverlay();
   }
 
@@ -1554,9 +1606,13 @@
 
     if (step2CanvasTimer) { clearTimeout(step2CanvasTimer); step2CanvasTimer = null; }
     if (step2CanvasOverlayTimer) { clearTimeout(step2CanvasOverlayTimer); step2CanvasOverlayTimer = null; }
+    if (step2FetchController) { try { step2FetchController.abort(); } catch (_) {} step2FetchController = null; }
     const mySeq = ++step2CanvasSeq;
 
-    const delayMs = isTyping ? 120 : 15;
+    const cacheKey = buildPreviewCacheKey(themeId, isAnswer, cardIndex);
+    const cachedCard = getCachedPreviewCard(cacheKey);
+    const delayMs = cachedCard ? 0 : (isTyping ? 220 : 120);
+
     step2CanvasOverlayTimer = setTimeout(() => {
       if (mySeq !== step2CanvasSeq) return;
       const { overlay, titleEl, pctEl, trackEl, fillEl, countEl, subEl, actionsEl } = getOverlayEls('step2');
@@ -1572,19 +1628,28 @@
 
     step2CanvasTimer = setTimeout(async () => {
       step2CanvasTimer = null;
+      const controller = (!cachedCard && typeof AbortController !== 'undefined') ? new AbortController() : null;
+      if (controller) step2FetchController = controller;
       try {
         await global.CanvasPlayer.loadAllFonts();
-        const res = await apiPost('/api/preview-card', {
-          edition: EDITION,
-          themeId,
-          isAnswer,
-          cardIndex,
-          clues: huntClues
-        });
+        let card = cachedCard;
+        if (!card) {
+          const res = await apiPost('/api/preview-card', {
+            edition: EDITION,
+            themeId,
+            isAnswer,
+            cardIndex,
+            clues: huntClues
+          }, controller ? controller.signal : null);
+          if (mySeq !== step2CanvasSeq) return;
+          card = res.card;
+          setCachedPreviewCard(cacheKey, card);
+        }
+        if (controller && step2FetchController === controller) step2FetchController = null;
         if (mySeq !== step2CanvasSeq) return;
-        lastPreviewCard = res.card;
+        lastPreviewCard = card;
         const targetW = getStep2PreviewTargetWidth();
-        const offscreen = await global.CanvasPlayer.playDisplayList(res.card, targetW, null);
+        const offscreen = await global.CanvasPlayer.playDisplayList(card, targetW, null);
         if (mySeq !== step2CanvasSeq) {
           if (global.DirectPdfEngine) global.DirectPdfEngine.releaseCanvas(offscreen);
           return;
@@ -1596,7 +1661,8 @@
         if (step2CanvasOverlayTimer) { clearTimeout(step2CanvasOverlayTimer); step2CanvasOverlayTimer = null; }
         hideStep2PreviewOverlay();
       } catch (err) {
-        if (mySeq !== step2CanvasSeq) return;
+        if (controller && step2FetchController === controller) step2FetchController = null;
+        if (mySeq !== step2CanvasSeq || (err && err.name === 'AbortError')) return;
         if (step2CanvasOverlayTimer) { clearTimeout(step2CanvasOverlayTimer); step2CanvasOverlayTimer = null; }
         const { overlay, titleEl, trackEl, fillEl, subEl, actionsEl } = getOverlayEls('step2');
         if (titleEl) titleEl.textContent = 'Preview failed';
@@ -1685,13 +1751,25 @@
 
     try {
       if (!global.DirectPdfEngine || !global.CanvasPlayer) throw new Error('PDF export engine failed to load.');
-      const deck = await apiPost('/api/render-deck', {
-        edition: EDITION,
-        themeId: AppState.selectedTheme || 1,
-        isAnswer,
-        clues: huntClues
-      });
-      if (Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId) return;
+      const themeId = AppState.selectedTheme || 1;
+      const deckKey = buildDeckCacheKey(themeId, isAnswer);
+      let deck = (lastDeckCache.key === deckKey && lastDeckCache.deck) ? lastDeckCache.deck : null;
+      if (!deck) {
+        deck = await apiPost('/api/render-deck', {
+          edition: EDITION,
+          themeId,
+          isAnswer,
+          clues: huntClues
+        });
+        if (Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId) return;
+        lastDeckCache = { key: deckKey, deck };
+      }
+
+      if (Array.isArray(deck.assets) && deck.assets.length > 0 && typeof global.CanvasPlayer.preloadAssets === 'function') {
+        if (countEl) countEl.textContent = 'Loading images...';
+        await global.CanvasPlayer.preloadAssets(deck.assets, 6);
+        if (Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId) return;
+      }
 
       const result = await global.CanvasPlayer.generateDirectPdfFromDeck(deck.pages, {
         layout,
@@ -1818,7 +1896,7 @@
     const restoredTheme = (saved && Number(saved.selectedTheme) >= 1 && Number(saved.selectedTheme) <= 4) ? Number(saved.selectedTheme) : 1;
     selectTheme(restoredTheme);
     if (saved && (saved.layout === 'portrait' || saved.layout === 'landscape')) selectPrintLayout(saved.layout);
-    await syncMappingFromServer(-1, false);
+    if (saved) await syncMappingFromServer(-1, false);
     syncHidingSpots();
     renderSpotsList();
     isRestoringSavedState = false;
