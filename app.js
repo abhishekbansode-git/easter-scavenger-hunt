@@ -1498,8 +1498,18 @@
       step2ResUpgradeTimer = null;
       if (currentActiveStep === 2 && lastPreviewCard) {
         const mySeq = step2CanvasSeq;
-        await global.CanvasPlayer.playDisplayList(lastPreviewCard, neededW, liveCanvas);
-        if (mySeq !== step2CanvasSeq) return;
+        const offscreen = await global.CanvasPlayer.playDisplayList(lastPreviewCard, neededW, null);
+        if (mySeq !== step2CanvasSeq) {
+          if (global.DirectPdfEngine) global.DirectPdfEngine.releaseCanvas(offscreen);
+          return;
+        }
+        const root = document.getElementById('clue-preview-content-root');
+        if (root) {
+          offscreen.id = 'clue-preview-canvas';
+          offscreen.style.cssText = 'display:block;width:100%;height:100%;';
+          root.innerHTML = '';
+          root.appendChild(offscreen);
+        }
       }
     }, 180);
   }
@@ -1574,16 +1584,15 @@
         if (mySeq !== step2CanvasSeq) return;
         lastPreviewCard = res.card;
         const targetW = getStep2PreviewTargetWidth();
-        let canvas = document.getElementById('clue-preview-canvas');
-        if (!canvas || canvas.parentElement !== root) {
-          canvas = document.createElement('canvas');
-          canvas.id = 'clue-preview-canvas';
-          canvas.style.cssText = 'display:block;width:100%;height:100%;';
-          root.innerHTML = '';
-          root.appendChild(canvas);
+        const offscreen = await global.CanvasPlayer.playDisplayList(res.card, targetW, null);
+        if (mySeq !== step2CanvasSeq) {
+          if (global.DirectPdfEngine) global.DirectPdfEngine.releaseCanvas(offscreen);
+          return;
         }
-        await global.CanvasPlayer.playDisplayList(res.card, targetW, canvas);
-        if (mySeq !== step2CanvasSeq) return;
+        offscreen.id = 'clue-preview-canvas';
+        offscreen.style.cssText = 'display:block;width:100%;height:100%;';
+        root.innerHTML = '';
+        root.appendChild(offscreen);
         if (step2CanvasOverlayTimer) { clearTimeout(step2CanvasOverlayTimer); step2CanvasOverlayTimer = null; }
         hideStep2PreviewOverlay();
       } catch (err) {
