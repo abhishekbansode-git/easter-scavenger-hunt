@@ -35,8 +35,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Candy Christmas';
-      src: url('assets/fonts/Candy Christmas.otf') format('opentype'),
-        url('assets/fonts/Candy Christmas.ttf') format('truetype');
+      src: url('assets/fonts/Candy Christmas.woff2') format('woff2');
       font-weight: normal;
       font-style: normal;
     }
@@ -45,7 +44,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Franklin Gothic Medium';
-      src: url('assets/fonts/OPTIFranklinGothic-Medium.otf') format('opentype');
+      src: url('assets/fonts/OPTIFranklinGothic-Medium.woff2') format('woff2');
       font-weight: 400 500;
       font-style: normal;
     }
@@ -53,7 +52,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Franklin Gothic Medium';
-      src: url('assets/fonts/OPTIFranklinGothic-MediumIt.otf') format('opentype');
+      src: url('assets/fonts/OPTIFranklinGothic-MediumIt.woff2') format('woff2');
       font-weight: 400 500;
       font-style: italic;
     }
@@ -62,7 +61,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Baskerville BT Roman';
-      src: url('assets/fonts/Baskerville-Regular.ttf') format('truetype'),
+      src: url('assets/fonts/Baskerville-Regular.woff2') format('woff2'),
         local('Baskerville BT Roman'), local('Baskerville BT'), local('Baskerville Roman'), local('Baskerville');
       font-weight: 100 500;
       font-style: normal;
@@ -71,7 +70,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Baskerville BT Roman';
-      src: url('assets/fonts/Baskerville-Bold.ttf') format('truetype'),
+      src: url('assets/fonts/Baskerville-Bold.woff2') format('woff2'),
         local('Baskerville Bold'), local('Baskerville-Bold'), local('Baskerville BT Bold');
       font-weight: 600 900;
       font-style: normal;
@@ -97,7 +96,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Comic Helvetic';
-      src: url('assets/fonts/ComicHelvetic_Medium.otf') format('opentype');
+      src: url('assets/fonts/ComicHelvetic_Medium.woff2') format('woff2');
       font-weight: 400 500;
       font-style: normal;
     }
@@ -105,7 +104,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Comic Helvetic';
-      src: url('assets/fonts/ComicHelvetic_Heavy.otf') format('opentype');
+      src: url('assets/fonts/ComicHelvetic_Heavy.woff2') format('woff2');
       font-weight: 700 900;
       font-style: normal;
     }
@@ -113,7 +112,7 @@
     @font-face {
       font-display: swap;
       font-family: 'Comic Helvetic';
-      src: url('assets/fonts/ComicHelvetic_Light.otf') format('opentype');
+      src: url('assets/fonts/ComicHelvetic_Light.woff2') format('woff2');
       font-weight: 300;
       font-style: normal;
     }
@@ -123,8 +122,6 @@
     }
 
     :root {
-      --font-franklin: 'Franklin Gothic Medium', 'Franklin Gothic', 'Libre Franklin', sans-serif;
-      --font-baskerville: 'Baskerville BT Roman', 'Baskerville', 'Libre Baskerville', Georgia, serif;
       --font-roboto: 'Roboto', sans-serif;
       --font-body: var(--font-roboto);
   --font-ui: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;

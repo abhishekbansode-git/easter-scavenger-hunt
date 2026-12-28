@@ -38,25 +38,6 @@
   let exportWakeLock = null;
   const limitNoticeTimers = new Map();
 
-  const CLUE_ICONS = [
-    '🗝️', '🔤', '🪞', '🔢', '🧭', '🧪', '⠃', '📡', '🐰', '🧩', '🔀', '🏁', '🥚', '⭐', '➡️', '🔍', '🪞', '⏰', '❓', '⠃', '🎨', '📱', '🔐',
-    '🎲', '🥚', '🍪',
-    '📜', '📜', '🗑️', '📜',
-    '🌈', '📐', '🖼️'
-  ];
-
-  const PUZZLE_TYPE_TAGS = [
-    'Symbol Cipher', 'Path Matching', 'Coordinate Grid',
-    'Audio/Visual Code', 'Cipher Wheel', 'Letter Deduction',
-    'Visual Maze', 'Word Jumble', 'Word Search',
-    'Egg Math Cipher', 'Shape Scramble Decoder',
-    'Grid Arrow Decoder', 'Secret Egg Decoder', 'Mirrored Letter Grid', 'Clock Cipher', 'Strip Puzzle', 'Braille Cipher',
-    'Hue Match Grid', 'Keypad Tap Code', 'Easter Egg Count Wheel', 'Arrow Grid Path Code', 'Shape Sides Odd/Even Code', 'Lock and Key Cipher',
-    'Dice Math Puzzle', 'Cookie Letter Shift',
-    'Spot The Difference', 'Bunny Board Riddle', 'Picture Puzzle', 'Crossword Riddle',
-    'Color Coded', 'Coordinate Grid', 'Picture Rebus'
-  ];
-
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -106,6 +87,20 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.error || `API request failed (${res.status})`);
     return data;
+  }
+
+  function minifyCluesForApi() {
+    return huntClues.map(c => {
+      const min = {
+        puzzleId: c.puzzleId || 0,
+        location: typeof c.location === 'string' ? c.location : '',
+        selectedForHunt: !!c.selectedForHunt
+      };
+      if (c.disabled) min.disabled = true;
+      if (c.isStatic) min.isStatic = true;
+      if (c.staticChecked === false) min.staticChecked = false;
+      return min;
+    });
   }
 
   function buildCluesSignature() {
@@ -185,24 +180,6 @@
       const chip = document.getElementById(`step3-theme-chip-${i}`);
       if (chip) chip.classList.toggle('active', i === themeId);
     }
-    const labels = {
-      1: 'Design 1: Spring Pastel',
-      2: 'Design 2: Watercolor Eggs',
-      3: 'Design 3: Pastel Stripes',
-      4: 'Design 4: Easter Variety Collection'
-    };
-    const shortNames = {
-      1: 'Spring Pastel',
-      2: 'Watercolor Eggs',
-      3: 'Pastel Stripes',
-      4: 'Easter Variety'
-    };
-    const label = document.getElementById('selected-theme-label');
-    if (label && labels[themeId]) label.textContent = labels[themeId];
-    const step3Label = document.getElementById('step3-theme-name-tag');
-    if (step3Label && labels[themeId]) step3Label.textContent = labels[themeId];
-    const stageThemeBadge = document.getElementById('stage-theme-name');
-    if (stageThemeBadge && shortNames[themeId]) stageThemeBadge.textContent = shortNames[themeId];
 
     if (currentActiveStep === 2) renderCurrentCluePreview();
     saveLocalHuntState();
@@ -393,7 +370,9 @@
       cur.maxLen = m.maxLen;
       cur.maxCap = typeof m.maxCap === 'number' ? m.maxCap : cur.maxCap;
       cur.isStatic = !!m.isStatic;
-      if (typeof m.placeholder === 'string' && m.placeholder) cur.placeholder = m.placeholder;
+      if ((EDITION === 'standard' || !cur.placeholder) && typeof m.placeholder === 'string' && m.placeholder) {
+        cur.placeholder = m.placeholder;
+      }
     });
   }
 
@@ -401,7 +380,7 @@
     if (mapSyncTimer) { clearTimeout(mapSyncTimer); mapSyncTimer = null; }
     if (!huntClues.length) return;
     try {
-      const res = await apiPost('/api/map', { edition: EDITION, clues: huntClues });
+      const res = await apiPost('/api/map', { edition: EDITION, clues: minifyCluesForApi() });
       applyMappedClues(res.clues);
       if (rerenderIfNeeded && currentActiveStep === 1) {
         updateSpotsListDOMInPlace(focusedIndex);
@@ -483,7 +462,6 @@
     syncHidingSpots();
     updateSpotsListDOMInPlace(-1);
     updateStep3SheetCounts();
-    populateDeckJumpStrip();
     if (currentActiveStep === 2) renderCurrentCluePreview();
     scheduleMappingSync(-1);
   }
@@ -491,13 +469,6 @@
   function syncHidingSpots() {
     const active = getActiveHuntClues();
     hidingSpots = active.map(c => c.location);
-    const count = active.length;
-    const countEl = document.getElementById('spots-count');
-    if (countEl) countEl.textContent = count;
-    const subCount = document.getElementById('subheading-spots-count');
-    if (subCount) subCount.textContent = (count === huntClues.length) ? `${count}` : `${count} of ${huntClues.length}`;
-    const plural = document.getElementById('spots-plural');
-    if (plural) plural.textContent = count === 1 ? '' : 's';
     updateStep3SheetCounts();
     saveLocalHuntState();
   }
@@ -568,7 +539,6 @@
       renderSpotsList();
       syncMappingFromServer(-1, true);
       currentPreviewClue = 1;
-      populateDeckJumpStrip();
       updateStep3SheetCounts();
       if (currentActiveStep === 2) renderCurrentCluePreview();
     }
@@ -590,7 +560,6 @@
       renderSpotsList();
       syncMappingFromServer(-1, true);
       currentPreviewClue = 1;
-      populateDeckJumpStrip();
       updateStep3SheetCounts();
       if (currentActiveStep === 2) renderCurrentCluePreview();
       const firstInput = document.getElementById('spot-input-0');
@@ -720,11 +689,6 @@
 
   function renderSpotsList() {
     const list = document.getElementById('spots-list');
-    const count = document.getElementById('spots-count');
-    const plural = document.getElementById('spots-plural');
-    const activeClues = getActiveHuntClues();
-    if (count) count.textContent = activeClues.length;
-    if (plural) plural.textContent = activeClues.length === 1 ? '' : 's';
     if (!list) return;
 
     let slotNumber = 0;
@@ -847,7 +811,6 @@
 
     const activeClues = getActiveHuntClues();
     if (currentPreviewClue > activeClues.length) currentPreviewClue = Math.max(1, activeClues.length);
-    populateDeckJumpStrip();
     if (currentActiveStep === 2) renderCurrentCluePreview();
     updateStep3SheetCounts();
   }
@@ -1264,27 +1227,6 @@
     navigateToStep(2);
   }
 
-  function populateDeckJumpStrip() {
-    const select = document.getElementById('clue-select-dropdown');
-    const activeClues = getActiveHuntClues();
-    const total = activeClues.length;
-    if (select) {
-      if (select.options.length !== total) {
-        select.innerHTML = Array.from({ length: total }, (_, i) => {
-          const num = i + 1;
-          const item = activeClues[i] || {};
-          const name = item.name ? item.name : `Clue ${num}`;
-          return `<option value="${num}">Clue ${num}: ${escapeHtml(name)}</option>`;
-        }).join('');
-      }
-      select.value = currentPreviewClue;
-    }
-    const prog = document.getElementById('clue-progress-bar');
-    if (prog && total > 0) {
-      prog.style.width = `${Math.min(100, Math.max(4, (currentPreviewClue / total) * 100))}%`;
-    }
-  }
-
   function getTotalCluesCount() {
     const active = getActiveHuntClues();
     return (active && active.length > 0) ? active.length : 1;
@@ -1305,21 +1247,11 @@
     currentPreviewClue = clueNum;
 
     const titleEl = document.getElementById('clue-stepper-title');
-    const subEl = document.getElementById('clue-stepper-subtitle');
     if (titleEl) titleEl.textContent = `Clue ${clueNum} of ${total}`;
 
     const idx = clueNum - 1;
     const activeClues = getActiveHuntClues();
     const item = activeClues[idx] || DEFAULT_HUNT_CLUES[idx];
-    if (subEl && item) subEl.textContent = item.name;
-
-    const tagEl = document.getElementById('deck-clue-tag');
-    if (tagEl) tagEl.textContent = PUZZLE_TYPE_TAGS[idx] || 'Easter Clue';
-
-    const iconEl = document.getElementById('deck-clue-icon');
-    if (iconEl) iconEl.textContent = CLUE_ICONS[idx % CLUE_ICONS.length] || '🐰';
-
-    populateDeckJumpStrip();
 
     const isStatic = !!(item && item.isStatic);
     const label = document.getElementById('preview-clue-label');
@@ -1347,19 +1279,6 @@
         : `Answer #${clueNum}:`;
     }
     hideLimitNotice(document.getElementById('preview-clue-limit-badge'), input);
-
-    const charBadge = document.getElementById('preview-clue-char-count');
-    if (charBadge) {
-      const letters = getLetterCount(locVal);
-      charBadge.textContent = `${letters} / ${maxLen} letters`;
-      charBadge.classList.toggle('warning', letters >= maxLen && letters > 0);
-    }
-
-    const stageBadge = document.getElementById('stage-clue-badge');
-    if (stageBadge && item) stageBadge.textContent = `CLUE #${clueNum} • ${item.name.toUpperCase()}`;
-
-    const stageFooterPage = document.getElementById('stage-footer-page');
-    if (stageFooterPage) stageFooterPage.textContent = `Card ${clueNum} of ${total} (Print Page ${clueNum})`;
 
     renderCurrentCluePreview();
     updateClueStageScale();
@@ -1441,8 +1360,6 @@
     const btnAns = document.getElementById('btn-mode-answer');
     if (btnGame) btnGame.classList.toggle('active', mode === 'game');
     if (btnAns) btnAns.classList.toggle('active', mode === 'answer');
-    const stageModeBadge = document.getElementById('stage-mode-name');
-    if (stageModeBadge) stageModeBadge.textContent = (mode === 'game') ? '🎮 Game Card' : '🔑 Solved Answer Key';
     renderCurrentCluePreview();
   }
 
@@ -1506,12 +1423,6 @@
     updatePreviewLimitNotice(val, maxLen, wasTruncated, blockedDuplicate, blockedUnique, blockedInvalid);
     if (blockedInvalid) showMappingToast(getInvalidLocationMessage(rawVal));
 
-    const charBadge = document.getElementById('preview-clue-char-count');
-    if (charBadge) {
-      const curLetters = getLetterCount(val);
-      charBadge.textContent = `${curLetters} / ${maxLen} letters`;
-      charBadge.classList.toggle('warning', curLetters >= maxLen);
-    }
     renderCurrentCluePreview(true);
   }
 
@@ -1639,7 +1550,7 @@
             themeId,
             isAnswer,
             cardIndex,
-            clues: huntClues
+            clues: minifyCluesForApi()
           }, controller ? controller.signal : null);
           if (mySeq !== step2CanvasSeq) return;
           card = res.card;
@@ -1759,7 +1670,7 @@
           edition: EDITION,
           themeId,
           isAnswer,
-          clues: huntClues
+          clues: minifyCluesForApi()
         });
         if (Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId) return;
         lastDeckCache = { key: deckKey, deck };
@@ -1860,7 +1771,14 @@
   async function initApp() {
     isRestoringSavedState = true;
     try {
-      const initData = await apiGet(`/api/init?edition=${EDITION}`);
+      let initData = null;
+      try {
+        const staticRes = await fetchWithTimeout(`./init-${EDITION}.json`, { method: 'GET', headers: { 'Accept': 'application/json' } });
+        if (staticRes.ok) initData = await staticRes.json();
+      } catch (_) {}
+      if (!initData || !Array.isArray(initData.clues)) {
+        initData = await apiGet(`/api/init?edition=${EDITION}`);
+      }
       DEFAULT_HUNT_CLUES = Array.isArray(initData.clues) ? initData.clues : [];
     } catch (err) {
       console.error('Init API error:', err);

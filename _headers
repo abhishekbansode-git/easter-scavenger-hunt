@@ -1,6 +1,9 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+/init-*.json
+  Cache-Control: public, max-age=3600
+
 /*.html
   Cache-Control: no-cache
 
@@ -15,4 +18,3 @@
 
 /*.css
   Cache-Control: public, max-age=86400
-

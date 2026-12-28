@@ -25,7 +25,7 @@
 
   function isFullBleedBorderUrl(src) {
     const s = String(src || '');
-    return s.includes('theme 1/border/') || s.includes('theme 3/border.png') || s.includes('theme 4/border ');
+    return s.includes('theme 1/border/') || s.includes('theme 3/border.') || s.includes('theme 4/border ');
   }
 
   function evictInactiveThemeBorders(activeThemeId) {
@@ -33,7 +33,7 @@
     for (const key of Array.from(imageCache.keys())) {
       if (!isFullBleedBorderUrl(key)) continue;
       const isT1 = key.includes('theme 1/border/');
-      const isT3 = key.includes('theme 3/border.png');
+      const isT3 = key.includes('theme 3/border.');
       const isT4 = key.includes('theme 4/border ');
       if ((keep === 1 && !isT1) || (keep === 3 && !isT3) || (keep === 4 && !isT4) || keep === 2) {
         imageCache.delete(key);
@@ -48,16 +48,8 @@
     }
   }
 
-  function loadImage(src) {
-    const url = resolveAssetUrl(src);
-    if (!url) return Promise.reject(new Error('Missing image src'));
-    if (imageCache.has(src)) {
-      const existing = imageCache.get(src);
-      imageCache.delete(src);
-      imageCache.set(src, existing);
-      return existing;
-    }
-    const p = new Promise((resolve, reject) => {
+  function loadImageViaElement(url, src) {
+    return new Promise((resolve, reject) => {
       const img = new Image();
       img.decoding = 'async';
       img.onload = () => resolve(img);
@@ -67,6 +59,30 @@
       };
       img.src = url;
     });
+  }
+
+  function loadImage(src) {
+    const url = resolveAssetUrl(src);
+    if (!url) return Promise.reject(new Error('Missing image src'));
+    if (imageCache.has(src)) {
+      const existing = imageCache.get(src);
+      imageCache.delete(src);
+      imageCache.set(src, existing);
+      return existing;
+    }
+    const canUseBitmap = typeof createImageBitmap === 'function'
+      && typeof fetch === 'function'
+      && !/\.svg(?:[?#]|$)/i.test(url)
+      && (typeof location === 'undefined' || location.protocol !== 'file:');
+    const p = canUseBitmap
+      ? fetch(url)
+          .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.blob();
+          })
+          .then(blob => createImageBitmap(blob))
+          .catch(() => loadImageViaElement(url, src))
+      : loadImageViaElement(url, src);
     imageCache.set(src, p);
     if (isFullBleedBorderUrl(src)) capBorderCache();
     return p;
