@@ -16,7 +16,6 @@
 
   let DEFAULT_HUNT_CLUES = [];
   let huntClues = [];
-  let hidingSpots = [];
   let currentActiveStep = 1;
   let currentPreviewClue = 1;
   let cluePreviewMode = 'game';
@@ -467,8 +466,6 @@
   }
 
   function syncHidingSpots() {
-    const active = getActiveHuntClues();
-    hidingSpots = active.map(c => c.location);
     updateStep3SheetCounts();
     saveLocalHuntState();
   }

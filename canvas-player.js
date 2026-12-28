@@ -120,7 +120,6 @@
         "400 32px 'Great Vibes'",
         "400 24px 'Nunito'",
         "700 24px 'Nunito'",
-        "400 32px 'Comic Helvetic'",
         "700 32px 'Comic Helvetic'",
         "400 64px 'Candy Christmas'"
       ];
