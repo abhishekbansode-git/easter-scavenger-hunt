@@ -39,8 +39,7 @@
   let approvedDuplicateSignature = null;
   const SPOT_ALIASES = {
     tv: 'television',
-    fridge: 'refrigerator',
-    couch: 'sofa'
+    fridge: 'refrigerator'
   };
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
