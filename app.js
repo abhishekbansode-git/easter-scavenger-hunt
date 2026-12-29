@@ -50,8 +50,8 @@
 
   const API_TIMEOUT_MS = 15000;
   const FRIENDLY_ERROR = "We're having trouble loading your hunt. Please try again in a few minutes.";
-  // Longest name that every kind of name can use (Easter edition). Only one puzzle takes 15, and it refuses repeated letters.
-  const EASTER_MAX_LETTERS = 14;
+  // Longest clue supported in the Easter edition (Clue #5 Wheel Decoder and Clue #1 Pigpen accept 15 letters incl. repeats).
+  const EASTER_MAX_LETTERS = 15;
 
   function friendlyApiError(detail) {
     console.error('Puzzle service error:', detail);
