@@ -88,6 +88,22 @@
     return p;
   }
 
+  const IMAGE_RETRY_DELAYS_MS = [400, 1200];
+
+  async function loadImageWithRetry(src) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await loadImage(src);
+      } catch (err) {
+        if (attempt >= IMAGE_RETRY_DELAYS_MS.length) {
+          console.error('Image failed to load:', src, err);
+          throw new Error("A picture didn't load. Please check your connection and try again.");
+        }
+        await new Promise(r => setTimeout(r, IMAGE_RETRY_DELAYS_MS[attempt]));
+      }
+    }
+  }
+
   async function preloadAssets(list, concurrency = 6) {
     const unique = [...new Set((Array.isArray(list) ? list : []).filter(Boolean))];
     let i = 0;
@@ -132,7 +148,7 @@
   async function getTintedMazeCanvas(key) {
     const k = key === 'warm' ? 'warm' : 'grey';
     if (tintedMazeCache.has(k)) return tintedMazeCache.get(k);
-    const img = await loadImage('assets/graphics/clue7.svg');
+    const img = await loadImageWithRetry('assets/graphics/clue7.svg');
     const c = document.createElement('canvas');
     c.width = PX_W;
     c.height = PX_H;
@@ -523,10 +539,11 @@
     const assets = Array.isArray(card.assets) ? card.assets : [];
     await Promise.all([
       ...assets.map(async src => {
-        try { imgMap.set(src, await loadImage(src)); } catch (_) {}
+        // Never print a card with a picture missing: let the error reach the Try Again message.
+        imgMap.set(src, await loadImageWithRetry(src));
       }),
       ...[...mazeKeys].map(async key => {
-        try { mazeMap.set(key, await getTintedMazeCanvas(key)); } catch (_) {}
+        mazeMap.set(key, await getTintedMazeCanvas(key));
       })
     ]);
     return { imgMap, mazeMap };

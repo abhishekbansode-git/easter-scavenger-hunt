@@ -44,6 +44,14 @@
   }
 
   const API_TIMEOUT_MS = 15000;
+  const FRIENDLY_ERROR = "We're having trouble loading your hunt. Please try again in a few minutes.";
+  // Longest name that every kind of name can use (Easter edition). Only one puzzle takes 15, and it refuses repeated letters.
+  const EASTER_MAX_LETTERS = 14;
+
+  function friendlyApiError(detail) {
+    console.error('Puzzle service error:', detail);
+    return new Error(FRIENDLY_ERROR);
+  }
 
   async function fetchWithTimeout(url, options, externalSignal = null) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -61,9 +69,9 @@
     } catch (err) {
       if (err && err.name === 'AbortError') {
         if (externalSignal && externalSignal.aborted) throw err;
-        throw new Error('Request timed out. Please check your connection.');
+        throw friendlyApiError('Request timed out');
       }
-      throw err;
+      throw friendlyApiError(err);
     } finally {
       if (timer) clearTimeout(timer);
       if (externalSignal && controller) externalSignal.removeEventListener('abort', onExternalAbort);
@@ -73,7 +81,7 @@
   async function apiGet(path) {
     const res = await fetchWithTimeout(`${API_BASE}${path}`, { method: 'GET', headers: { 'Accept': 'application/json' } });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || `API request failed (${res.status})`);
+    if (!res.ok || data.ok === false) throw friendlyApiError(`${res.status} ${data.error || ''}`);
     return data;
   }
 
@@ -84,7 +92,7 @@
       body: JSON.stringify(payload)
     }, externalSignal);
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || `API request failed (${res.status})`);
+    if (!res.ok || data.ok === false) throw friendlyApiError(`${res.status} ${data.error || ''}`);
     return data;
   }
 
@@ -356,7 +364,19 @@
   function getMaxAvailableCapacityForSpot(slotIndex) {
     const item = huntClues[slotIndex];
     if (typeof slotIndex !== 'number' || !item || item.disabled) return 15;
+    if (IS_EASTER) {
+      // Fixed spots (Sink, Couch...) can be typed over, so their own short limit must not apply to the new name.
+      if (item.isStatic) return EASTER_MAX_LETTERS;
+      return Math.min(typeof item.maxCap === 'number' ? item.maxCap : EASTER_MAX_LETTERS, EASTER_MAX_LETTERS);
+    }
     return typeof item.maxCap === 'number' ? item.maxCap : (item.maxLen || 15);
+  }
+
+  function getMaxLengthMessage(maxCap) {
+    const top = IS_EASTER ? EASTER_MAX_LETTERS : 15;
+    return maxCap < top
+      ? `All longer clue slots are in use. Maximum length available is ${maxCap} letters.`
+      : `Maximum clue length is ${top} letters.`;
   }
 
   function applyMappedClues(mappedClues) {
@@ -545,9 +565,14 @@
     const confirmed = await appConfirm('Clear all hiding spots to start blank?', 'Clear All Spots?', { confirmLabel: 'Clear All', isDanger: true });
     if (confirmed) {
       huntClues.forEach((item, i) => {
-        if (!item.isStatic) {
+        if (IS_EASTER || !item.isStatic) {
+          // The Easter page has no tick boxes, so fixed spots are cleared like all the others.
           item.location = '';
           item.placeholder = `Location #${i + 1}`;
+          if (IS_EASTER) {
+            item.isStatic = false;
+            item.staticChecked = true;
+          }
         } else {
           item.staticChecked = false;
         }
@@ -639,8 +664,7 @@
       e.preventDefault();
       if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, maxCap, 1800, true);
       if (!isStep2) {
-        if (maxCap < 15) showMappingToast(`All longer clue slots are in use. Maximum length available is ${maxCap} letters.`);
-        else showMappingToast('Maximum clue length is 15 letters.');
+        showMappingToast(getMaxLengthMessage(maxCap));
       }
       return;
     }
@@ -863,8 +887,7 @@
     if (blockedInvalid) {
       showMappingToast(getInvalidLocationMessage(rawValue));
     } else if (wasTruncated) {
-      if (maxCap < 15) showMappingToast(`All longer clue slots are in use. Maximum length available is ${maxCap} letters.`);
-      else showMappingToast('Maximum clue length is 15 letters.');
+      showMappingToast(getMaxLengthMessage(maxCap));
     }
 
     if (currentActiveStep === 2) renderCurrentCluePreview();
@@ -1783,9 +1806,9 @@
       console.error('Init API error:', err);
       isRestoringSavedState = false;
       const retry = await appConfirm(
-        'Could not connect to the server. Check your internet connection and try again.',
-        'Connection Error',
-        { confirmLabel: 'Retry', cancelLabel: 'Close' }
+        FRIENDLY_ERROR,
+        'Please try again',
+        { confirmLabel: 'Try Again', cancelLabel: 'Close' }
       );
       if (retry) return initApp();
       return;
@@ -1800,7 +1823,7 @@
           location: typeof s.location === 'string' ? normalizeLocationCanonical(s.location) : item.location,
           placeholder: (typeof s.placeholder === 'string' && s.placeholder) ? s.placeholder : item.placeholder,
           disabled: !!s.disabled,
-          staticChecked: s.staticChecked !== false
+          staticChecked: IS_EASTER || s.staticChecked !== false
         };
         merged.selectedForHunt = (typeof s.selectedForHunt === 'boolean')
           ? (s.selectedForHunt && (merged.isStatic ? merged.staticChecked !== false : getLetterCount(merged.location) > 0))
