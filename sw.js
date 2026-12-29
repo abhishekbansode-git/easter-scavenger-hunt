@@ -1,4 +1,4 @@
-const ASSET_CACHE = 'easter-hunt-assets-v2';
+const ASSET_CACHE = 'easter-hunt-assets-v3';
 
 self.addEventListener('install', () => self.skipWaiting());
 

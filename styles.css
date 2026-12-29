@@ -1331,7 +1331,11 @@
       border-color: var(--primary-color);
       box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.14);
       background: #ffffff;
-      z-index: 15;
+      z-index: 35;
+    }
+
+    .spot-card:has(.limit-notice-badge.visible) {
+      z-index: 40;
     }
 
     .spot-input {

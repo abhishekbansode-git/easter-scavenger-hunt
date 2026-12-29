@@ -36,6 +36,12 @@
   let appResizeRafId = null;
   let exportWakeLock = null;
   const limitNoticeTimers = new Map();
+  let approvedDuplicateSignature = null;
+  const SPOT_ALIASES = {
+    tv: 'television',
+    fridge: 'refrigerator',
+    couch: 'sofa'
+  };
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     window.addEventListener('load', () => {
@@ -639,12 +645,15 @@
       if (typeof arg4 === 'number') slotIndex = arg4;
       else isStep2 = true;
     }
+    if (!badgeEl && !isStep2 && typeof slotIndex === 'number') {
+      badgeEl = document.getElementById(`spot-limit-badge-${slotIndex}`);
+    }
 
     if (!e.key || e.ctrlKey || e.metaKey || e.altKey) return;
 
     if (e.key.length === 1 && !/^[a-zA-Z ]$/.test(e.key)) {
       e.preventDefault();
-      if (isStep2 && badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'Letters A–Z only', 1500, true);
+      if (badgeEl) showLimitNoticeTemporarily(badgeEl, e.target, 'Letters A–Z only', 1500, true);
       showMappingToast(getInvalidLocationMessage(e.key));
       return;
     }
@@ -774,6 +783,7 @@
               ${readOnlyAttr}
               ${inputHandlers}
             >
+            <span class="limit-notice-badge" id="spot-limit-badge-${i}" aria-live="polite"></span>
           </div>
           <div class="spot-actions">
             <button
@@ -885,6 +895,7 @@
     scheduleMappingSync(index);
 
     if (blockedInvalid) {
+      showLimitNoticeTemporarily(document.getElementById(`spot-limit-badge-${index}`), document.getElementById(`spot-input-${index}`), 'Letters A–Z only', 1500, true);
       showMappingToast(getInvalidLocationMessage(rawValue));
     } else if (wasTruncated) {
       showMappingToast(getMaxLengthMessage(maxCap));
@@ -1153,24 +1164,48 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function getCanonicalSpotKey(raw) {
+    const lower = String(raw || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return SPOT_ALIASES[lower] || lower;
+  }
+
   function getDuplicateSpotNames(clues) {
     const seen = new Map();
-    const duplicates = [];
-    const dupKeys = new Set();
+    const groups = new Map();
     for (const c of clues) {
       const raw = String((c && c.location) || '').replace(/\s+/g, ' ').trim();
       if (!raw) continue;
-      const key = raw.toLowerCase();
+      const key = getCanonicalSpotKey(raw);
       if (seen.has(key)) {
-        if (!dupKeys.has(key)) {
-          dupKeys.add(key);
-          duplicates.push(seen.get(key));
-        }
+        const names = groups.get(key) || [seen.get(key)];
+        if (!names.some(n => n.toLowerCase() === raw.toLowerCase())) names.push(raw);
+        groups.set(key, names);
       } else {
         seen.set(key, raw);
       }
     }
-    return duplicates;
+    return [...groups.values()].map(names => names.join(' / '));
+  }
+
+  function buildDuplicateSignature(duplicateLabels) {
+    return duplicateLabels.map(s => s.toLowerCase()).sort().join('|');
+  }
+
+  async function confirmDuplicatesIfNeeded(validClues) {
+    const duplicateSpots = getDuplicateSpotNames(validClues);
+    if (duplicateSpots.length === 0) {
+      approvedDuplicateSignature = null;
+      return true;
+    }
+    const sig = buildDuplicateSignature(duplicateSpots);
+    if (sig === approvedDuplicateSignature) return true;
+    const proceed = await appConfirm(
+      `Duplicate hiding spot${duplicateSpots.length > 1 ? 's' : ''} found: ${duplicateSpots.join(', ')}.\n\nPlayers may find multiple clues at the same spot and skip a step.`,
+      'Duplicate Hiding Spots',
+      { confirmLabel: 'Continue Anyway', cancelLabel: 'Edit Spots' }
+    );
+    if (proceed) approvedDuplicateSignature = sig;
+    return proceed;
   }
 
   async function proceedToStep2() {
@@ -1188,15 +1223,7 @@
       return;
     }
 
-    const duplicateSpots = getDuplicateSpotNames(validClues);
-    if (duplicateSpots.length > 0) {
-      const proceed = await appConfirm(
-        `Duplicate hiding spot${duplicateSpots.length > 1 ? 's' : ''} found: ${duplicateSpots.join(', ')}.\n\nPlayers may find multiple clues at the same spot and skip a step.`,
-        'Duplicate Hiding Spots',
-        { confirmLabel: 'Continue Anyway', cancelLabel: 'Edit Spots' }
-      );
-      if (!proceed) return;
-    }
+    if (!(await confirmDuplicatesIfNeeded(validClues))) return;
 
     huntClues.forEach(c => { c.selectedForHunt = validClues.includes(c); });
     if (currentPreviewClue > validClues.length) currentPreviewClue = 1;
@@ -1239,6 +1266,8 @@
       if (firstInput) firstInput.focus();
       return;
     }
+
+    if (!(await confirmDuplicatesIfNeeded(validClues))) return;
 
     huntClues.forEach(c => { c.selectedForHunt = validClues.includes(c); });
     saveLocalHuntState();
