@@ -613,12 +613,26 @@
       setTimeout(() => badge.classList.remove('limit-shake'), 280);
     }
     if (limitNoticeTimers.has(badge)) clearTimeout(limitNoticeTimers.get(badge));
-    const timer = setTimeout(() => {
-      badge.classList.remove('visible');
-      if (input) input.classList.remove('input-at-max');
+    if (duration > 0) {
+      const timer = setTimeout(() => {
+        badge.classList.remove('visible');
+        if (input) input.classList.remove('input-at-max');
+        limitNoticeTimers.delete(badge);
+      }, duration);
+      limitNoticeTimers.set(badge, timer);
+    } else {
       limitNoticeTimers.delete(badge);
-    }, duration);
-    limitNoticeTimers.set(badge, timer);
+    }
+  }
+
+  function wordFitsCurrentPuzzle(item, val) {
+    if (!item) return true;
+    const maxLen = item.maxLen || 15;
+    if (getLetterCount(val) > maxLen) return false;
+    const pid = item.puzzleId;
+    if ((pid === 6 || pid === 20) && hasAnyDuplicateLetter(val)) return false;
+    if (pid === 21 && (hasConsecutiveDuplicateLetters(val) || getUniqueLetterCount(val) > 9)) return false;
+    return true;
   }
 
   function hideLimitNotice(badge, input) {
@@ -662,7 +676,7 @@
     const selStart = e.target.selectionStart || 0;
     const selEnd = e.target.selectionEnd || 0;
     const nextVal = currentVal.substring(0, selStart) + e.key + currentVal.substring(selEnd);
-    const maxCap = isStep2 ? maxLen : ((typeof slotIndex === 'number') ? getMaxAvailableCapacityForSpot(slotIndex) : maxLen);
+    const maxCap = (isStep2 && !IS_EASTER) ? maxLen : ((typeof slotIndex === 'number') ? getMaxAvailableCapacityForSpot(slotIndex) : (IS_EASTER ? EASTER_MAX_LETTERS : maxLen));
 
     const selectedText = currentVal.substring(selStart, selEnd);
     const lettersAfterKey = getLetterCount(currentVal) - getLetterCount(selectedText) + 1;
@@ -680,7 +694,7 @@
       ? (getActiveHuntClues()[currentPreviewClue - 1] || huntClues[currentPreviewClue - 1] || DEFAULT_HUNT_CLUES[currentPreviewClue - 1])
       : (typeof slotIndex === 'number' ? huntClues[slotIndex] : null);
     const puzzleId = targetItem ? targetItem.puzzleId : (isStep2 ? currentPreviewClue : null);
-    if (!IS_EASTER || isStep2) {
+    if (!IS_EASTER) {
       if (puzzleId === 6 || puzzleId === 20) {
         if (hasAnyDuplicateLetter(nextVal)) {
           e.preventDefault();
@@ -1267,6 +1281,10 @@
 
     if (!(await confirmDuplicatesIfNeeded(validClues))) return;
 
+    if (IS_EASTER && validClues.some(c => !c.isStatic && !wordFitsCurrentPuzzle(c, c.location))) {
+      await syncMappingFromServer(-1, false);
+    }
+
     huntClues.forEach(c => { c.selectedForHunt = validClues.includes(c); });
     saveLocalHuntState();
     navigateToStep(3);
@@ -1310,7 +1328,7 @@
     const maxLen = item ? item.maxLen : 15;
 
     if (input) {
-      input.maxLength = maxLen + 8;
+      input.maxLength = (IS_EASTER && !isStatic) ? (EASTER_MAX_LETTERS + 8) : (maxLen + 8);
       input.value = locVal;
       input.placeholder = placeholderVal;
       input.disabled = isStatic;
@@ -1438,26 +1456,36 @@
     const maxLen = item ? item.maxLen : 15;
     let blockedDuplicate = false;
     let blockedUnique = false;
-    if ((puzzleId === 6 || puzzleId === 20) && hasAnyDuplicateLetter(val)) {
-      val = stripDuplicateLetters(val);
-      if (input) input.value = val;
-      blockedDuplicate = true;
-    }
-    if (puzzleId === 21 && hasConsecutiveDuplicateLetters(val)) {
-      val = stripConsecutiveDuplicateLetters(val);
-      if (input) input.value = val;
-      blockedDuplicate = true;
-    }
-    if (puzzleId === 21 && getUniqueLetterCount(val) > 9) {
-      val = limitToMaxUniqueLetters(val, 9);
-      if (input) input.value = val;
-      blockedUnique = true;
-    }
     let wasTruncated = false;
-    if (getLetterCount(val) > maxLen) {
-      val = limitToMaxLetters(val, maxLen);
-      if (input) input.value = val;
-      wasTruncated = true;
+    let needsRemap = false;
+    if (IS_EASTER) {
+      if (getLetterCount(val) > EASTER_MAX_LETTERS) {
+        val = limitToMaxLetters(val, EASTER_MAX_LETTERS);
+        if (input) input.value = val;
+        wasTruncated = true;
+      }
+      needsRemap = getLetterCount(val) > 0 && !wordFitsCurrentPuzzle(item, val);
+    } else {
+      if ((puzzleId === 6 || puzzleId === 20) && hasAnyDuplicateLetter(val)) {
+        val = stripDuplicateLetters(val);
+        if (input) input.value = val;
+        blockedDuplicate = true;
+      }
+      if (puzzleId === 21 && hasConsecutiveDuplicateLetters(val)) {
+        val = stripConsecutiveDuplicateLetters(val);
+        if (input) input.value = val;
+        blockedDuplicate = true;
+      }
+      if (puzzleId === 21 && getUniqueLetterCount(val) > 9) {
+        val = limitToMaxUniqueLetters(val, 9);
+        if (input) input.value = val;
+        blockedUnique = true;
+      }
+      if (getLetterCount(val) > maxLen) {
+        val = limitToMaxLetters(val, maxLen);
+        if (input) input.value = val;
+        wasTruncated = true;
+      }
     }
 
     if (item) {
@@ -1469,13 +1497,18 @@
       }
     }
     syncHidingSpots();
-    updatePreviewLimitNotice(val, maxLen, wasTruncated, blockedDuplicate, blockedUnique, blockedInvalid);
+    if (needsRemap) {
+      showLimitNoticeTemporarily(document.getElementById('preview-clue-limit-badge'), input, 'Updates puzzle when done', 0, false);
+      if (blockedInvalid) showMappingToast(getInvalidLocationMessage(rawVal));
+      return;
+    }
+    updatePreviewLimitNotice(val, IS_EASTER ? EASTER_MAX_LETTERS : maxLen, wasTruncated, blockedDuplicate, blockedUnique, blockedInvalid);
     if (blockedInvalid) showMappingToast(getInvalidLocationMessage(rawVal));
 
     renderCurrentCluePreview(true);
   }
 
-  function finalizeLiveSpotInput() {
+  async function finalizeLiveSpotInput() {
     const idx = currentPreviewClue - 1;
     const activeClues = getActiveHuntClues();
     const item = activeClues[idx] || huntClues[idx];
@@ -1484,9 +1517,20 @@
     if (cleaned !== item.location) {
       const input = document.getElementById('preview-clue-input');
       if (input) input.value = cleaned;
-      handleLiveSpotInput(cleaned);
+      item.location = cleaned;
+      const huntIdx = huntClues.indexOf(item);
+      if (huntIdx !== -1) {
+        const step1Input = document.getElementById(`spot-input-${huntIdx}`);
+        if (step1Input) step1Input.value = cleaned;
+      }
+      syncHidingSpots();
     }
-    syncMappingFromServer(-1, false);
+    const needsRemap = IS_EASTER && getLetterCount(item.location) > 0 && !wordFitsCurrentPuzzle(item, item.location);
+    await syncMappingFromServer(-1, false);
+    if (needsRemap) {
+      hideLimitNotice(document.getElementById('preview-clue-limit-badge'), document.getElementById('preview-clue-input'));
+      if (currentActiveStep === 2) renderCurrentCluePreview(false);
+    }
   }
 
   function getStep2PreviewTargetWidth(overrideCssW) {

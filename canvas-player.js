@@ -518,21 +518,69 @@
           break;
         }
         case 'hor': {
-          const [, rows, startXArg, colW, listTop, linePx, rowGap, , isTwoCol, cardW] = op;
-          let startX = startXArg;
-          if (!isTwoCol || startX === null) {
+          const [, rows, startXArg, colW, listTop, linePx, rowGap, colGap = 16, isTwoCol, cardW, safeBottom = 0, rightRows = null] = op;
+          const allCols = (isTwoCol && Array.isArray(rightRows))
+            ? [{ rows, x: startXArg }, { rows: rightRows, x: startXArg + colW + colGap }]
+            : [{ rows, x: startXArg }];
+
+          const fm = /^(\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|[1-9]00)\s+)*)([\d.]+)px\b(.*)$/i.exec(ctx.font || '');
+          const baseFs = fm ? parseFloat(fm[2]) : 14;
+          const baseLineRatio = baseFs > 0 ? linePx / baseFs : 1.25;
+          const makeFont = (fs) => fm ? `${fm[1]}${fs.toFixed(2)}px${fm[3]}` : ctx.font;
+
+          const measureCol = (colRows, fs, lr, rg) => {
+            ctx.font = makeFont(fs);
+            const lp = fs * lr;
+            let totalH = 0;
             let maxRowW = 0;
-            for (const r of rows) maxRowW = Math.max(maxRowW, ctx.measureText(r.label + ' ' + r.val).width);
-            startX = (cardW - Math.min(colW, maxRowW)) / 2;
+            for (const row of colRows) {
+              const labelW = ctx.measureText(row.label).width + 4;
+              const valLines = wrapLines(ctx, row.val, Math.max(20, colW - labelW));
+              totalH += Math.max(1, valLines.length) * lp + rg;
+              maxRowW = Math.max(maxRowW, ctx.measureText(row.label + ' ' + row.val).width);
+            }
+            if (colRows.length > 0) totalH -= rg;
+            return { totalH, maxRowW };
+          };
+
+          let effFs = baseFs;
+          let effLR = baseLineRatio;
+          let effRG = rowGap;
+          if (safeBottom > listTop) {
+            const availH = safeBottom - listTop;
+            const fits = (fs, lr, rg) => allCols.every(c => measureCol(c.rows, fs, lr, rg).totalH <= availH);
+            if (!fits(effFs, effLR, effRG)) {
+              effRG = Math.min(effRG, 5);
+              effLR = Math.min(effLR, 1.18);
+              if (!fits(effFs, effLR, effRG)) {
+                effRG = Math.min(effRG, 3);
+                effLR = Math.min(effLR, 1.12);
+                while (effFs > 8.5 && !fits(effFs, effLR, effRG)) {
+                  effFs = Math.round((effFs - 0.25) * 100) / 100;
+                }
+              }
+            }
           }
-          let y = listTop;
-          for (const row of rows) {
-            const labelW = ctx.measureText(row.label).width + 4;
-            ctx.fillText(row.label, startX, y);
-            const valLines = wrapLines(ctx, row.val, Math.max(20, colW - labelW));
-            valLines.forEach((vl, vi) => ctx.fillText(vl, startX + labelW, y + vi * linePx));
-            y += Math.max(1, valLines.length) * linePx + rowGap;
+
+          ctx.save();
+          ctx.font = makeFont(effFs);
+          const effLP = effFs * effLR;
+          for (const col of allCols) {
+            let startX = col.x;
+            if (!isTwoCol || startX === null) {
+              const { maxRowW } = measureCol(col.rows, effFs, effLR, effRG);
+              startX = (cardW - Math.min(colW, maxRowW)) / 2;
+            }
+            let y = listTop;
+            for (const row of col.rows) {
+              const labelW = ctx.measureText(row.label).width + 4;
+              ctx.fillText(row.label, startX, y);
+              const valLines = wrapLines(ctx, row.val, Math.max(20, colW - labelW));
+              valLines.forEach((vl, vi) => ctx.fillText(vl, startX + labelW, y + vi * effLP));
+              y += Math.max(1, valLines.length) * effLP + effRG;
+            }
           }
+          ctx.restore();
           break;
         }
         case 'het': {
