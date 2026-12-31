@@ -370,9 +370,8 @@
     const item = huntClues[slotIndex];
     if (typeof slotIndex !== 'number' || !item || item.disabled) return 15;
     if (IS_EASTER) {
-      // Fixed spots (Sink, Couch...) can be typed over, so their own short limit must not apply to the new name.
-      if (item.isStatic) return EASTER_MAX_LETTERS;
-      return Math.min(typeof item.maxCap === 'number' ? item.maxCap : EASTER_MAX_LETTERS, EASTER_MAX_LETTERS);
+      // The puzzle service reuses a puzzle when no unused one fits, so every spot can take the longest name.
+      return EASTER_MAX_LETTERS;
     }
     return typeof item.maxCap === 'number' ? item.maxCap : (item.maxLen || 15);
   }
@@ -1186,8 +1185,8 @@
     return [...groups.values()].map(names => names.join(' / '));
   }
 
-  function buildDuplicateSignature(duplicateLabels) {
-    return duplicateLabels.map(s => s.toLowerCase()).sort().join('|');
+  function buildDuplicateSignature(validClues) {
+    return validClues.map(c => getCanonicalSpotKey(c.location)).join('|');
   }
 
   async function confirmDuplicatesIfNeeded(validClues) {
@@ -1196,7 +1195,7 @@
       approvedDuplicateSignature = null;
       return true;
     }
-    const sig = buildDuplicateSignature(duplicateSpots);
+    const sig = buildDuplicateSignature(validClues);
     if (sig === approvedDuplicateSignature) return true;
     const proceed = await appConfirm(
       `Duplicate hiding spot${duplicateSpots.length > 1 ? 's' : ''} found: ${duplicateSpots.join(', ')}.\n\nPlayers may find multiple clues at the same spot and skip a step.`,

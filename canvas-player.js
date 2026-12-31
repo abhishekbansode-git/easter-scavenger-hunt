@@ -117,29 +117,50 @@
     await Promise.all(Array.from({ length: count }, worker));
   }
 
+  const REQUIRED_FONT_FILES = [
+    { key: 'roboto', family: 'Roboto', url: 'assets/fonts/Roboto-Variable.woff2', descriptors: { weight: '300 900' } },
+    { key: 'nunito', family: 'Nunito', url: 'assets/fonts/Nunito-Variable.woff2', descriptors: { weight: '400 700' } },
+    { key: 'greatvibes', family: 'Great Vibes', url: 'assets/fonts/GreatVibes-Regular.woff2', descriptors: { weight: '400' } },
+    { key: 'candy', family: 'Candy Christmas', url: 'assets/fonts/Candy Christmas.woff2', descriptors: { weight: '400' } },
+    { key: 'franklin', family: 'Franklin Gothic Medium', url: 'assets/fonts/OPTIFranklinGothic-Medium.woff2', descriptors: { weight: '400 500' } },
+    { key: 'bask400', family: 'Baskerville BT Roman', url: 'assets/fonts/Baskerville-Regular.woff2', descriptors: { weight: '400' } },
+    { key: 'bask700', family: 'Baskerville BT Roman', url: 'assets/fonts/Baskerville-Bold.woff2', descriptors: { weight: '700' } },
+    { key: 'comic', family: 'Comic Helvetic', url: 'assets/fonts/ComicHelvetic_Heavy.woff2', descriptors: { weight: '700 900' } }
+  ];
+  const verifiedFonts = new Set();
+
+  async function ensureFontLoaded(entry) {
+    if (verifiedFonts.has(entry.key)) return;
+    const w = entry.descriptors.weight.split(' ')[0];
+    const spec = `${w} 32px '${entry.family}'`;
+    try {
+      const loaded = await document.fonts.load(spec);
+      if (Array.isArray(loaded) && loaded.some(f => f.status === 'loaded')) {
+        verifiedFonts.add(entry.key);
+        return;
+      }
+    } catch (_) {}
+    // Fallback for browsers that leave a failed CSS @font-face stuck in error state on retry:
+    const res = await fetch(resolveAssetUrl(entry.url));
+    if (!res.ok) throw new Error(`HTTP ${res.status} loading font ${entry.url}`);
+    const buf = await res.arrayBuffer();
+    const face = new FontFace(entry.family, buf, entry.descriptors);
+    await face.load();
+    document.fonts.add(face);
+    verifiedFonts.add(entry.key);
+  }
+
   async function loadAllFonts() {
     if (fontsPromise) return fontsPromise;
     fontsPromise = (async () => {
       if (!document.fonts || typeof document.fonts.load !== 'function') return;
-      const specs = [
-        "400 32px 'Franklin Gothic Medium'",
-        "700 32px 'Franklin Gothic Medium'",
-        "400 32px 'Baskerville BT Roman'",
-        "600 32px 'Baskerville BT Roman'",
-        "700 32px 'Baskerville BT Roman'",
-        "400 24px 'Roboto'",
-        "500 24px 'Roboto'",
-        "600 24px 'Roboto'",
-        "700 24px 'Roboto'",
-        "800 24px 'Roboto'",
-        "900 24px 'Roboto'",
-        "400 32px 'Great Vibes'",
-        "400 24px 'Nunito'",
-        "700 24px 'Nunito'",
-        "700 32px 'Comic Helvetic'",
-        "400 64px 'Candy Christmas'"
-      ];
-      await Promise.allSettled(specs.map(s => document.fonts.load(s)));
+      const results = await Promise.allSettled(REQUIRED_FONT_FILES.map(ensureFontLoaded));
+      const failed = results.find(r => r.status === 'rejected');
+      if (failed) {
+        fontsPromise = null;
+        console.error('Font failed to load:', failed.reason);
+        throw new Error("A font didn't load. Please check your connection and try again.");
+      }
       try { await document.fonts.ready; } catch (_) {}
     })();
     return fontsPromise;
@@ -210,18 +231,28 @@
     return w;
   }
 
-  function drawTrackedText(ctx, text, x, y, tracking, align = 'center') {
+  function drawTrackedText(ctx, text, x, y, tracking, align = 'center', maxW = 0) {
     const chars = Array.from(String(text || ''));
     if (!chars.length) return;
-    const totalW = measureTrackedWidth(ctx, text, tracking);
+    let effTrack = tracking;
+    let totalW = measureTrackedWidth(ctx, text, effTrack);
+    ctx.save();
+    if (maxW > 0 && totalW > maxW) {
+      const m = /^(\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|[1-9]00)\s+)*)([\d.]+)px\b(.*)$/i.exec(ctx.font || '');
+      if (m) {
+        const sc = maxW / totalW;
+        ctx.font = `${m[1]}${(parseFloat(m[2]) * sc).toFixed(2)}px${m[3]}`;
+        effTrack = tracking * sc;
+        totalW = measureTrackedWidth(ctx, text, effTrack);
+      }
+    }
     let curX = x;
     if (align === 'center') curX = x - totalW / 2;
     else if (align === 'right') curX = x - totalW;
-    ctx.save();
     ctx.textAlign = 'left';
     for (let i = 0; i < chars.length; i++) {
       ctx.fillText(chars[i], curX, y);
-      curX += ctx.measureText(chars[i]).width + tracking;
+      curX += ctx.measureText(chars[i]).width + effTrack;
     }
     ctx.restore();
   }
@@ -456,7 +487,7 @@
           if (sub) ctx.drawImage(sub, ...op.slice(2));
           break;
         }
-        case 'tt': drawTrackedText(ctx, op[1], op[2], op[3], op[4], op[5]); break;
+        case 'tt': drawTrackedText(ctx, op[1], op[2], op[3], op[4], op[5], op[6]); break;
         case 'wt': {
           const lines = wrapLines(ctx, op[1], op[4]);
           lines.forEach((line, idx) => ctx.fillText(line, op[2], op[3] + idx * op[5]));
