@@ -29,6 +29,7 @@
   let step2ResUpgradeTimer = null;
   let step2FetchController = null;
   let mapSyncTimer = null;
+  let mapSyncSeq = 0;
   let lastPreviewCard = null;
   const MAX_PREVIEW_CACHE = 48;
   const previewCardCache = new Map();
@@ -405,15 +406,20 @@
 
   async function syncMappingFromServer(focusedIndex = -1, rerenderIfNeeded = false) {
     if (mapSyncTimer) { clearTimeout(mapSyncTimer); mapSyncTimer = null; }
-    if (!huntClues.length) return;
+    if (!huntClues.length) return false;
+    const mySeq = ++mapSyncSeq;
+    const sentSig = buildCluesSignature();
     try {
       const res = await apiPost('/api/map', { edition: EDITION, clues: minifyCluesForApi() });
+      // Discard out-of-order responses or replies invalidated by a newer edit while in flight.
+      if (mySeq !== mapSyncSeq || buildCluesSignature() !== sentSig) return false;
       applyMappedClues(res.clues);
       if (rerenderIfNeeded && currentActiveStep === 1) {
         updateSpotsListDOMInPlace(focusedIndex);
       }
       saveLocalHuntState();
-    } catch { }
+      return true;
+    } catch { return false; }
   }
 
   function scheduleMappingSync(focusedIndex = -1) {
@@ -1519,14 +1525,15 @@
   }
 
   async function finalizeLiveSpotInput() {
-    const idx = currentPreviewClue - 1;
+    const expectedClueNum = currentPreviewClue;
+    const idx = expectedClueNum - 1;
     const activeClues = getActiveHuntClues();
     const item = activeClues[idx] || huntClues[idx];
     if (!item || item.isStatic) return;
     const cleaned = normalizeLocationCanonical(item.location);
     if (cleaned !== item.location) {
       const input = document.getElementById('preview-clue-input');
-      if (input) input.value = cleaned;
+      if (input && currentPreviewClue === expectedClueNum) input.value = cleaned;
       item.location = cleaned;
       const huntIdx = huntClues.indexOf(item);
       if (huntIdx !== -1) {
@@ -1537,15 +1544,17 @@
     }
     const needsRemap = IS_EASTER && getLetterCount(item.location) > 0 && !wordFitsCurrentPuzzle(item, item.location);
     const wasStatic = !!item.isStatic;
-    await syncMappingFromServer(-1, false);
-    const updatedItem = (getActiveHuntClues()[idx] || huntClues[idx] || item);
-    if (currentActiveStep === 2 && (needsRemap || !!updatedItem.isStatic !== wasStatic)) {
-      syncPreviewInputMeta(updatedItem, currentPreviewClue);
+    const applied = await syncMappingFromServer(-1, false);
+    if (!applied || currentActiveStep !== 2 || currentPreviewClue !== expectedClueNum) return;
+    const updatedItem = getActiveHuntClues()[expectedClueNum - 1];
+    if (!updatedItem || updatedItem !== item) return;
+    if (needsRemap || !!updatedItem.isStatic !== wasStatic) {
+      syncPreviewInputMeta(updatedItem, expectedClueNum);
     }
     if (needsRemap) {
       hideLimitNotice(document.getElementById('preview-clue-limit-badge'), document.getElementById('preview-clue-input'));
-      if (currentActiveStep === 2) renderCurrentCluePreview(false);
-    } else if (currentActiveStep === 2 && !!updatedItem.isStatic !== wasStatic) {
+      renderCurrentCluePreview(false);
+    } else if (!!updatedItem.isStatic !== wasStatic) {
       renderCurrentCluePreview(false);
     }
   }

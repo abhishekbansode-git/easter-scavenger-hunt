@@ -302,7 +302,7 @@
     let totalW = measureTrackedWidth(ctx, text, effTrack);
     ctx.save();
     if (maxW > 0 && totalW > maxW) {
-      const m = /^(\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|[1-9]00)\s+)*)([\d.]+)px\b(.*)$/i.exec(ctx.font || '');
+      const m = /^(\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|[1-9]\d{0,2}(?:\.\d+)?)\s+)*)([\d.]+)px\b(.*)$/i.exec(ctx.font || '');
       if (m) {
         const sc = maxW / totalW;
         ctx.font = `${m[1]}${(parseFloat(m[2]) * sc).toFixed(2)}px${m[3]}`;
@@ -587,7 +587,7 @@
             ? [{ rows, x: startXArg }, { rows: rightRows, x: startXArg + colW + colGap }]
             : [{ rows, x: startXArg }];
 
-          const fm = /^(\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|[1-9]00)\s+)*)([\d.]+)px\b(.*)$/i.exec(ctx.font || '');
+          const fm = /^(\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|[1-9]\d{0,2}(?:\.\d+)?)\s+)*)([\d.]+)px\b(.*)$/i.exec(ctx.font || '');
           const baseFs = fm ? parseFloat(fm[2]) : 14;
           const baseLineRatio = baseFs > 0 ? linePx / baseFs : 1.25;
           const makeFont = (fs) => fm ? `${fm[1]}${fs.toFixed(2)}px${fm[3]}` : ctx.font;
@@ -596,12 +596,12 @@
             const labelW = ctx.measureText(row.label).width + 4;
             const inlineMaxW = Math.max(20, colW - labelW);
             const words = String(row.val || '').split(/\s+/).filter(Boolean);
-            const firstWordW = words.length ? ctx.measureText(words[0]).width : 0;
             const longestWordW = words.reduce((m, w) => Math.max(m, ctx.measureText(w).width), 0);
-            // Move unbroken long words (e.g. WASHINGMACHINE) to line 2 at full column width so they never spill onto border art.
-            const dropBelow = words.length > 0 && firstWordW > inlineMaxW;
-            const valLines = wrapLines(ctx, row.val, dropBelow ? colW : inlineMaxW);
-            return { labelW, dropBelow, valLines, longestWordW, lineCount: (dropBelow ? 1 : 0) + Math.max(1, valLines.length) };
+            // Move the value to line 2 at full column width whenever any word would spill past the inline width.
+            const dropBelow = words.length > 0 && longestWordW > inlineMaxW;
+            const lineMaxW = dropBelow ? colW : inlineMaxW;
+            const valLines = wrapLines(ctx, row.val, lineMaxW);
+            return { labelW, dropBelow, lineMaxW, valLines, longestWordW, lineCount: (dropBelow ? 1 : 0) + Math.max(1, valLines.length) };
           };
 
           const measureCol = (colRows, fs, lr, rg) => {
@@ -628,17 +628,14 @@
           let effRG = rowGap;
           if (safeBottom > listTop) {
             const availH = safeBottom - listTop;
-            const fits = (fs, lr, rg) => allCols.every(c => {
-              const m = measureCol(c.rows, fs, lr, rg);
-              return m.totalH <= availH && m.maxWordW <= colW;
-            });
-            if (!fits(effFs, effLR, effRG)) {
+            const fitsHeight = (fs, lr, rg) => allCols.every(c => measureCol(c.rows, fs, lr, rg).totalH <= availH);
+            if (!fitsHeight(effFs, effLR, effRG)) {
               effRG = Math.min(effRG, 5);
               effLR = Math.min(effLR, 1.18);
-              if (!fits(effFs, effLR, effRG)) {
+              if (!fitsHeight(effFs, effLR, effRG)) {
                 effRG = Math.min(effRG, 3);
                 effLR = Math.min(effLR, 1.12);
-                while (effFs > 8.5 && !fits(effFs, effLR, effRG)) {
+                while (effFs > 8.5 && !fitsHeight(effFs, effLR, effRG)) {
                   effFs = Math.round((effFs - 0.25) * 100) / 100;
                 }
               }
@@ -660,7 +657,23 @@
               ctx.fillText(row.label, startX, y);
               const valX = info.dropBelow ? startX : startX + info.labelW;
               const valStartY = info.dropBelow ? y + effLP : y;
-              info.valLines.forEach((vl, vi) => ctx.fillText(vl, valX, valStartY + vi * effLP));
+              info.valLines.forEach((vl, vi) => {
+                const lineY = valStartY + vi * effLP;
+                const vlW = ctx.measureText(vl).width;
+                // Shrink only the overflowing line so normal rows keep full font size and line spacing.
+                if (vlW > info.lineMaxW) {
+                  let lineFs = Math.max(6, effFs * (info.lineMaxW / vlW));
+                  ctx.font = makeFont(lineFs);
+                  while (lineFs > 6 && ctx.measureText(vl).width > info.lineMaxW) {
+                    lineFs = Math.round((lineFs - 0.1) * 100) / 100;
+                    ctx.font = makeFont(Math.max(6, lineFs));
+                  }
+                  ctx.fillText(vl, valX, lineY);
+                  ctx.font = makeFont(effFs);
+                } else {
+                  ctx.fillText(vl, valX, lineY);
+                }
+              });
               y += info.lineCount * effLP + effRG;
             }
           }
