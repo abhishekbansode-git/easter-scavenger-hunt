@@ -1780,6 +1780,7 @@
           edition: EDITION,
           themeId,
           isAnswer,
+          horVersion: 2,
           clues: minifyCluesForApi()
         });
         if (Step3PrintState.pdfCancelled || activeRunId !== Step3PrintState.runId) return;
