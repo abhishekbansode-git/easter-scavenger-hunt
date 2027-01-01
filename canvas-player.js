@@ -48,7 +48,47 @@
     }
   }
 
-  function loadImageViaElement(url, src) {
+  // A stalled connection never fails by itself, so give up when nothing has arrived for this long.
+  // Slow connections are fine: every piece of data that arrives restarts the wait.
+  const ASSET_TIMEOUT_MS = 60000;
+  let lastDataAt = 0;
+
+  async function readBlob(res) {
+    if (!res.body || typeof res.body.getReader !== 'function') return res.blob();
+    const reader = res.body.getReader();
+    const chunks = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      lastDataAt = Date.now();
+      chunks.push(value);
+    }
+    return new Blob(chunks, { type: res.headers.get('Content-Type') || '' });
+  }
+
+  function withTimeout(promise, ms, onTimeout) {
+    return new Promise((resolve, reject) => {
+      const startedAt = Date.now();
+      const check = () => {
+        const idle = Date.now() - Math.max(startedAt, lastDataAt);
+        if (idle < ms) {
+          timer = setTimeout(check, ms - idle);
+          return;
+        }
+        if (onTimeout) onTimeout();
+        const err = new Error('Timed out');
+        err.timedOut = true;
+        reject(err);
+      };
+      let timer = setTimeout(check, ms);
+      promise.then(
+        (v) => { clearTimeout(timer); resolve(v); },
+        (e) => { clearTimeout(timer); reject(e); }
+      );
+    });
+  }
+
+  function loadImageViaElement(url, src, signal = null) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.decoding = 'async';
@@ -57,6 +97,14 @@
         imageCache.delete(src);
         reject(new Error(`Failed to load image: ${src}`));
       };
+      if (signal) {
+        // Drop the stalled request, or the browser would reuse it when the buyer tries again.
+        signal.addEventListener('abort', () => {
+          img.onload = img.onerror = null;
+          img.src = '';
+          reject(new Error(`Stopped loading image: ${src}`));
+        }, { once: true });
+      }
       img.src = url;
     });
   }
@@ -74,15 +122,25 @@
       && typeof fetch === 'function'
       && !/\.svg(?:[?#]|$)/i.test(url)
       && (typeof location === 'undefined' || location.protocol !== 'file:');
-    const p = canUseBitmap
-      ? fetch(url)
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timedOut = false;
+    const loading = canUseBitmap
+      ? fetch(url, controller ? { signal: controller.signal } : undefined)
           .then(res => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.blob();
+            return readBlob(res);
           })
           .then(blob => createImageBitmap(blob))
-          .catch(() => loadImageViaElement(url, src))
-      : loadImageViaElement(url, src);
+          .catch((err) => {
+            if (timedOut) throw err;
+            return loadImageViaElement(url, src, controller && controller.signal);
+          })
+      : loadImageViaElement(url, src, controller && controller.signal);
+    const p = withTimeout(loading, ASSET_TIMEOUT_MS, () => {
+      timedOut = true;
+      if (imageCache.get(src) === p) imageCache.delete(src);
+      if (controller) controller.abort();
+    });
     imageCache.set(src, p);
     if (isFullBleedBorderUrl(src)) capBorderCache();
     return p;
@@ -95,7 +153,7 @@
       try {
         return await loadImage(src);
       } catch (err) {
-        if (attempt >= IMAGE_RETRY_DELAYS_MS.length) {
+        if ((err && err.timedOut) || attempt >= IMAGE_RETRY_DELAYS_MS.length) {
           console.error('Image failed to load:', src, err);
           throw new Error("A picture didn't load. Please check your connection and try again.");
         }
@@ -110,7 +168,12 @@
     const worker = async () => {
       while (i < unique.length) {
         const src = unique[i++];
-        try { await loadImage(src); } catch (_) {}
+        try {
+          await loadImage(src);
+        } catch (err) {
+          // Other failures are tried again when the card is drawn. A stalled picture has already waited long enough.
+          if (err && err.timedOut) throw new Error("A picture didn't load. Please check your connection and try again.");
+        }
       }
     };
     const count = Math.min(concurrency, unique.length);
@@ -134,16 +197,17 @@
     const w = entry.descriptors.weight.split(' ')[0];
     const spec = `${w} 32px '${entry.family}'`;
     try {
-      const loaded = await document.fonts.load(spec);
+      const loaded = await withTimeout(document.fonts.load(spec), ASSET_TIMEOUT_MS / 2);
       if (Array.isArray(loaded) && loaded.some(f => f.status === 'loaded')) {
         verifiedFonts.add(entry.key);
         return;
       }
     } catch (_) {}
     // Fallback for browsers that leave a failed CSS @font-face stuck in error state on retry:
-    const res = await fetch(resolveAssetUrl(entry.url));
-    if (!res.ok) throw new Error(`HTTP ${res.status} loading font ${entry.url}`);
-    const buf = await res.arrayBuffer();
+    const buf = await withTimeout(fetch(resolveAssetUrl(entry.url)).then(res => {
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading font ${entry.url}`);
+      return res.arrayBuffer();
+    }), ASSET_TIMEOUT_MS / 2);
     const face = new FontFace(entry.family, buf, entry.descriptors);
     await face.load();
     document.fonts.add(face);
@@ -161,7 +225,7 @@
         console.error('Font failed to load:', failed.reason);
         throw new Error("A font didn't load. Please check your connection and try again.");
       }
-      try { await document.fonts.ready; } catch (_) {}
+      try { await withTimeout(document.fonts.ready, 5000); } catch (_) {}
     })();
     return fontsPromise;
   }
@@ -528,19 +592,35 @@
           const baseLineRatio = baseFs > 0 ? linePx / baseFs : 1.25;
           const makeFont = (fs) => fm ? `${fm[1]}${fs.toFixed(2)}px${fm[3]}` : ctx.font;
 
+          const layoutHorRow = (row) => {
+            const labelW = ctx.measureText(row.label).width + 4;
+            const inlineMaxW = Math.max(20, colW - labelW);
+            const words = String(row.val || '').split(/\s+/).filter(Boolean);
+            const firstWordW = words.length ? ctx.measureText(words[0]).width : 0;
+            const longestWordW = words.reduce((m, w) => Math.max(m, ctx.measureText(w).width), 0);
+            // Move unbroken long words (e.g. WASHINGMACHINE) to line 2 at full column width so they never spill onto border art.
+            const dropBelow = words.length > 0 && firstWordW > inlineMaxW;
+            const valLines = wrapLines(ctx, row.val, dropBelow ? colW : inlineMaxW);
+            return { labelW, dropBelow, valLines, longestWordW, lineCount: (dropBelow ? 1 : 0) + Math.max(1, valLines.length) };
+          };
+
           const measureCol = (colRows, fs, lr, rg) => {
             ctx.font = makeFont(fs);
             const lp = fs * lr;
             let totalH = 0;
             let maxRowW = 0;
+            let maxWordW = 0;
             for (const row of colRows) {
-              const labelW = ctx.measureText(row.label).width + 4;
-              const valLines = wrapLines(ctx, row.val, Math.max(20, colW - labelW));
-              totalH += Math.max(1, valLines.length) * lp + rg;
-              maxRowW = Math.max(maxRowW, ctx.measureText(row.label + ' ' + row.val).width);
+              const info = layoutHorRow(row);
+              totalH += info.lineCount * lp + rg;
+              maxWordW = Math.max(maxWordW, info.longestWordW);
+              const fullW = info.dropBelow
+                ? Math.max(info.labelW, info.longestWordW)
+                : ctx.measureText(row.label + ' ' + row.val).width;
+              maxRowW = Math.max(maxRowW, fullW);
             }
             if (colRows.length > 0) totalH -= rg;
-            return { totalH, maxRowW };
+            return { totalH, maxRowW, maxWordW };
           };
 
           let effFs = baseFs;
@@ -548,7 +628,10 @@
           let effRG = rowGap;
           if (safeBottom > listTop) {
             const availH = safeBottom - listTop;
-            const fits = (fs, lr, rg) => allCols.every(c => measureCol(c.rows, fs, lr, rg).totalH <= availH);
+            const fits = (fs, lr, rg) => allCols.every(c => {
+              const m = measureCol(c.rows, fs, lr, rg);
+              return m.totalH <= availH && m.maxWordW <= colW;
+            });
             if (!fits(effFs, effLR, effRG)) {
               effRG = Math.min(effRG, 5);
               effLR = Math.min(effLR, 1.18);
@@ -573,11 +656,12 @@
             }
             let y = listTop;
             for (const row of col.rows) {
-              const labelW = ctx.measureText(row.label).width + 4;
+              const info = layoutHorRow(row);
               ctx.fillText(row.label, startX, y);
-              const valLines = wrapLines(ctx, row.val, Math.max(20, colW - labelW));
-              valLines.forEach((vl, vi) => ctx.fillText(vl, startX + labelW, y + vi * effLP));
-              y += Math.max(1, valLines.length) * effLP + effRG;
+              const valX = info.dropBelow ? startX : startX + info.labelW;
+              const valStartY = info.dropBelow ? y + effLP : y;
+              info.valLines.forEach((vl, vi) => ctx.fillText(vl, valX, valStartY + vi * effLP));
+              y += info.lineCount * effLP + effRG;
             }
           }
           ctx.restore();

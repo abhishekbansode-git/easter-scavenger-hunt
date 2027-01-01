@@ -49,6 +49,7 @@
   }
 
   const API_TIMEOUT_MS = 15000;
+  const API_BODY_TIMEOUT_MS = 60000;
   const FRIENDLY_ERROR = "We're having trouble loading your hunt. Please try again in a few minutes.";
   // Longest clue supported in the Easter edition (Clue #5 Wheel Decoder and Clue #1 Pigpen accept 15 letters incl. repeats).
   const EASTER_MAX_LETTERS = 15;
@@ -70,7 +71,10 @@
     }
     const timer = controller ? setTimeout(() => controller.abort(), API_TIMEOUT_MS) : null;
     try {
-      return await fetch(url, controller ? { ...options, signal: controller.signal } : options);
+      const res = await fetch(url, controller ? { ...options, signal: controller.signal } : options);
+      // The reply can also stall part-way, so limit the time to read it. This does nothing once it has been read.
+      if (controller) setTimeout(() => controller.abort(), API_BODY_TIMEOUT_MS);
+      return res;
     } catch (err) {
       if (err && err.name === 'AbortError') {
         if (externalSignal && externalSignal.aborted) throw err;
@@ -86,7 +90,7 @@
   async function apiGet(path) {
     const res = await fetchWithTimeout(`${API_BASE}${path}`, { method: 'GET', headers: { 'Accept': 'application/json' } });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw friendlyApiError(`${res.status} ${data.error || ''}`);
+    if (!res.ok || data.ok !== true) throw friendlyApiError(`${res.status} ${data.error || ''}`);
     return data;
   }
 
@@ -97,7 +101,7 @@
       body: JSON.stringify(payload)
     }, externalSignal);
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw friendlyApiError(`${res.status} ${data.error || ''}`);
+    if (!res.ok || data.ok !== true) throw friendlyApiError(`${res.status} ${data.error || ''}`);
     return data;
   }
 
@@ -789,6 +793,7 @@
               type="text"
               class="spot-input"
               id="spot-input-${i}"
+              aria-label="Hiding spot ${i + 1}"
               maxlength="${maxCap + 8}"
               placeholder="${escapeHtml(item.placeholder || `Location #${i + 1}`)}"
               value="${escapeHtml(item.location)}"
@@ -1307,19 +1312,7 @@
     switchCluePreview(next);
   }
 
-  function switchCluePreview(clueNum) {
-    const total = getTotalCluesCount();
-    if (clueNum < 1) clueNum = 1;
-    if (clueNum > total) clueNum = total;
-    currentPreviewClue = clueNum;
-
-    const titleEl = document.getElementById('clue-stepper-title');
-    if (titleEl) titleEl.textContent = `Clue ${clueNum} of ${total}`;
-
-    const idx = clueNum - 1;
-    const activeClues = getActiveHuntClues();
-    const item = activeClues[idx] || DEFAULT_HUNT_CLUES[idx];
-
+  function syncPreviewInputMeta(item, clueNum) {
     const isStatic = !!(item && item.isStatic);
     const label = document.getElementById('preview-clue-label');
     const input = document.getElementById('preview-clue-input');
@@ -1345,6 +1338,23 @@
         ? `Answer #${clueNum} (Go back to hiding spots step to edit):`
         : `Answer #${clueNum}:`;
     }
+  }
+
+  function switchCluePreview(clueNum) {
+    const total = getTotalCluesCount();
+    if (clueNum < 1) clueNum = 1;
+    if (clueNum > total) clueNum = total;
+    currentPreviewClue = clueNum;
+
+    const titleEl = document.getElementById('clue-stepper-title');
+    if (titleEl) titleEl.textContent = `Clue ${clueNum} of ${total}`;
+
+    const idx = clueNum - 1;
+    const activeClues = getActiveHuntClues();
+    const item = activeClues[idx] || DEFAULT_HUNT_CLUES[idx];
+    const input = document.getElementById('preview-clue-input');
+
+    syncPreviewInputMeta(item, clueNum);
     hideLimitNotice(document.getElementById('preview-clue-limit-badge'), input);
 
     renderCurrentCluePreview();
@@ -1526,10 +1536,17 @@
       syncHidingSpots();
     }
     const needsRemap = IS_EASTER && getLetterCount(item.location) > 0 && !wordFitsCurrentPuzzle(item, item.location);
+    const wasStatic = !!item.isStatic;
     await syncMappingFromServer(-1, false);
+    const updatedItem = (getActiveHuntClues()[idx] || huntClues[idx] || item);
+    if (currentActiveStep === 2 && (needsRemap || !!updatedItem.isStatic !== wasStatic)) {
+      syncPreviewInputMeta(updatedItem, currentPreviewClue);
+    }
     if (needsRemap) {
       hideLimitNotice(document.getElementById('preview-clue-limit-badge'), document.getElementById('preview-clue-input'));
       if (currentActiveStep === 2) renderCurrentCluePreview(false);
+    } else if (currentActiveStep === 2 && !!updatedItem.isStatic !== wasStatic) {
+      renderCurrentCluePreview(false);
     }
   }
 
@@ -1930,6 +1947,26 @@
     setTimeout(updateStep1ScrollArrows, 80);
   }
 
+  function bindPreviewClueInput() {
+    const input = document.getElementById('preview-clue-input');
+    if (!input) return;
+    const badge = document.getElementById('preview-clue-limit-badge');
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        // Leaving the box updates the puzzle.
+        e.preventDefault();
+        input.blur();
+        return;
+      }
+      handleLocationKeydown(e, getMaxLocationLength(currentPreviewClue), badge);
+    });
+    input.addEventListener('blur', () => {
+      finalizeLiveSpotInput();
+      hideLimitNotice(badge, input);
+    });
+  }
+
+  window.addEventListener('DOMContentLoaded', bindPreviewClueInput);
   window.addEventListener('DOMContentLoaded', initApp);
 
   Object.assign(global, {

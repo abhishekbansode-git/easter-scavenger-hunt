@@ -300,14 +300,12 @@
               <span class="step3-input-icon">✏️</span>
               <input
                 type="text"
-                id="preview-clue-input"
+                id="preview-clue-input" aria-labelledby="preview-clue-label"
                 class="deck-text-input"
                 placeholder="Type answer..."
                 value="Doormat"
                 maxlength="10"
                 oninput="handleLiveSpotInput(this.value)"
-                onkeydown="handleLocationKeydown(event, getMaxLocationLength(currentPreviewClue), document.getElementById('preview-clue-limit-badge'))"
-                onblur="finalizeLiveSpotInput(); hideLimitNotice(document.getElementById('preview-clue-limit-badge'), this)"
               >
               <span id="preview-clue-limit-badge" class="limit-notice-badge"></span>
             </div>
@@ -569,8 +567,8 @@
   <script>window.HUNT_EDITION = "easter";</script>
   <script src="config.js?v=2.1.0"></script>
   <script src="pdf-engine.js?v=2.0.1"></script>
-  <script src="canvas-player.js?v=2.4.0"></script>
-  <script src="app.js?v=2.5.0"></script>
+  <script src="canvas-player.js?v=2.4.1"></script>
+  <script src="app.js?v=2.5.1"></script>
 </body>
 
 </html>
