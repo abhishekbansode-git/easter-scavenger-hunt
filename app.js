@@ -280,6 +280,12 @@
   function canonicalizeNonStaticLocations() {
     let changed = false;
     huntClues.forEach(c => {
+      // The Easter page has no tick boxes, so an emptied fixed spot is not part of the hunt.
+      if (IS_EASTER && c.isStatic && getLetterCount(c.location) === 0) {
+        c.isStatic = false;
+        c.selectedForHunt = false;
+        changed = true;
+      }
       if (!c.isStatic) {
         const next = normalizeLocationCanonical(c.location);
         if (next !== c.location) {
@@ -408,11 +414,12 @@
     if (mapSyncTimer) { clearTimeout(mapSyncTimer); mapSyncTimer = null; }
     if (!huntClues.length) return false;
     const mySeq = ++mapSyncSeq;
-    const sentSig = buildCluesSignature();
+    // buildCluesSignature() returns a new array each time, so compare it as text.
+    const sentSig = JSON.stringify(buildCluesSignature());
     try {
       const res = await apiPost('/api/map', { edition: EDITION, clues: minifyCluesForApi() });
       // Discard out-of-order responses or replies invalidated by a newer edit while in flight.
-      if (mySeq !== mapSyncSeq || buildCluesSignature() !== sentSig) return false;
+      if (mySeq !== mapSyncSeq || JSON.stringify(buildCluesSignature()) !== sentSig) return false;
       applyMappedClues(res.clues);
       if (rerenderIfNeeded && currentActiveStep === 1) {
         updateSpotsListDOMInPlace(focusedIndex);
@@ -840,6 +847,11 @@
   function clearSpotLocation(index) {
     if (!huntClues[index]) return;
     huntClues[index].location = '';
+    if (IS_EASTER) {
+      huntClues[index].isStatic = false;
+      huntClues[index].staticChecked = true;
+      huntClues[index].selectedForHunt = false;
+    }
     syncHidingSpots();
     renderSpotsList();
     syncMappingFromServer(-1, true);
@@ -1235,6 +1247,7 @@
     canonicalizeNonStaticLocations();
     const validClues = huntClues.filter(c => {
       if (c.disabled) return false;
+      if (IS_EASTER && getLetterCount(c.location) === 0) return false;
       if (c.isStatic) return c.staticChecked !== false;
       return getLetterCount(c.location) > 0;
     });
@@ -1279,6 +1292,7 @@
 
     const validClues = huntClues.filter(c => {
       if (c.disabled) return false;
+      if (IS_EASTER && getLetterCount(c.location) === 0) return false;
       if (c.isStatic) return c.staticChecked !== false;
       return getLetterCount(c.location) > 0;
     });
@@ -1923,6 +1937,10 @@
           disabled: !!s.disabled,
           staticChecked: IS_EASTER || s.staticChecked !== false
         };
+        if (IS_EASTER && getLetterCount(merged.location) === 0) {
+          merged.isStatic = false;
+          merged.staticChecked = true;
+        }
         merged.selectedForHunt = (typeof s.selectedForHunt === 'boolean')
           ? (s.selectedForHunt && (merged.isStatic ? merged.staticChecked !== false : getLetterCount(merged.location) > 0))
           : (!merged.disabled && (merged.isStatic ? merged.staticChecked !== false : getLetterCount(merged.location) > 0));
